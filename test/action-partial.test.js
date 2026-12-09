@@ -28,7 +28,7 @@ test("Action reports only materialized pages in a shallow partial sparse checkou
   await writeFile(join(source, "openwiki", "visible.md"), "# Visible\n")
   await writeFile(join(source, "openwiki", "excluded.md"), "# Excluded\n")
   await writeFile(join(source, "source.js"), "source\n")
-  await update(source, "/openwiki/visible.md", { add: [{ id: "visible", statement: "Visible", evidence: ["repo://source.js"] }] })
+  await update(source, "/openwiki/visible.md", { claims: [{ statement: "Visible", evidence: [{ resource: "repo://source.js" }] }] })
   await mkdir(join(source, "openwiki", ".claims"), { recursive: true })
   await writeFile(join(source, "openwiki", ".claims", "excluded.json"), "{invalid json")
   await writeFile(output, "")

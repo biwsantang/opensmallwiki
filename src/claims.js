@@ -143,33 +143,45 @@ export async function check(root, page) {
 }
 
 export async function update(root, page, decisions) {
-  if (!keys(decisions, ["add", "revise", "retract"]) ||
-      ["add", "revise", "retract"].some(key => decisions[key] !== undefined && !Array.isArray(decisions[key])))
-    throw new ClaimsError("Expected add, revise and retract arrays")
+  if (!keys(decisions, ["claims", "confirmedClaimIds", "retractedClaimIds"]) ||
+      ["claims", "confirmedClaimIds", "retractedClaimIds"].some(key => decisions[key] !== undefined && !Array.isArray(decisions[key])))
+    throw new ClaimsError("Expected claims, confirmedClaimIds and retractedClaimIds arrays")
   const paths = await location(root, page)
   const old = await readSidecar(paths.sidecar)
   const claims = new Map((old?.claims ?? []).map(claim => [claim.id, claim]))
   const touched = new Set()
-  async function build(input, isAdd) {
-    if (!keys(input, ["id", "statement", "evidence"]) || (!isAdd && !text(input.id)) ||
+  async function build(input) {
+    if (!keys(input, ["id", "statement", "evidence"]) ||
         (input.id !== undefined && !text(input.id)) || !text(input.statement) ||
         !Array.isArray(input.evidence) || input.evidence.length === 0)
       throw new ClaimsError("Invalid Claim decision")
+    const isAdd = input.id === undefined
     const id = input.id ?? randomUUID()
     if (touched.has(id) || (isAdd ? claims.has(id) : !claims.has(id)))
       throw new ClaimsError("Duplicate decision or unknown Claim ID")
     touched.add(id)
     const seen = new Set(), evidence = []
-    for (const resource of input.evidence) {
+    for (const item of input.evidence) {
+      if (!keys(item, ["resource"])) throw new ClaimsError("Invalid evidence")
+      const { resource } = item
       if (!text(resource) || seen.has(resource)) throw new ClaimsError("Invalid or duplicate evidence resource")
       seen.add(resource)
       evidence.push({ resource, version: await evidenceVersion(paths.root, resource) })
     }
     claims.set(id, { id, statement: input.statement, evidence })
   }
-  for (const item of decisions.add ?? []) await build(item, true)
-  for (const item of decisions.revise ?? []) await build(item, false)
-  for (const id of decisions.retract ?? []) {
+  for (const item of decisions.claims ?? []) await build(item)
+  for (const id of decisions.confirmedClaimIds ?? []) {
+    if (!text(id) || touched.has(id) || !claims.has(id)) throw new ClaimsError("Duplicate decision or unknown Claim ID")
+    touched.add(id)
+    const claim = claims.get(id), evidence = []
+    for (const item of claim.evidence) {
+      if (!evidencePattern.test(item.version)) throw new ClaimsError("Unsupported evidence version")
+      evidence.push({ resource: item.resource, version: await evidenceVersion(paths.root, item.resource) })
+    }
+    claims.set(id, { ...claim, evidence })
+  }
+  for (const id of decisions.retractedClaimIds ?? []) {
     if (!text(id) || touched.has(id) || !claims.has(id)) throw new ClaimsError("Duplicate decision or unknown Claim ID")
     touched.add(id)
     claims.delete(id)

@@ -44,23 +44,24 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", { ti
   })
   const invoke = (operation, decisions) => run(cli, [operation, "--root", workspace, "--page", "/openwiki/a.md"],
     decisions === undefined ? undefined : JSON.stringify(decisions))
-  const added = invoke("update", { add: [
-    { statement: "Keep", evidence: ["repo://source.js"] },
-    { id: "change", statement: "Change", evidence: ["repo://source.js"] },
+  const added = invoke("update", { claims: [
+    { statement: "Keep", evidence: [{ resource: "repo://source.js" }] },
+    { statement: "Change", evidence: [{ resource: "repo://source.js" }] },
   ] })
   assert.equal(added.status, 0, added.stderr)
   const untouched = JSON.parse(added.stdout).sidecar.claims[0]
+  const changeId = JSON.parse(added.stdout).sidecar.claims[1].id
   assert.match(untouched.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u)
   await writeFile(join(workspace, "openwiki", "a.md"), "# Edited directly\n")
   assert.equal(invoke("check").status, 2)
-  const revised = invoke("update", { revise: [{ id: "change", statement: "Revised", evidence: ["repo://source.js"] }] })
+  const revised = invoke("update", { claims: [{ id: changeId, statement: "Revised", evidence: [{ resource: "repo://source.js" }] }] })
   assert.equal(revised.status, 0, revised.stderr)
   const shown = invoke("show")
   assert.equal(shown.status, 0, shown.stderr)
   assert.deepEqual(JSON.parse(shown.stdout).sidecar.claims.map(claim => [claim.id, claim.statement]),
-    [[untouched.id, "Keep"], ["change", "Revised"]])
+    [[untouched.id, "Keep"], [changeId, "Revised"]])
   assert.equal(invoke("check").status, 0)
-  const retracted = invoke("update", { retract: ["change"] })
+  const retracted = invoke("update", { retractedClaimIds: [changeId] })
   assert.equal(retracted.status, 0, retracted.stderr)
   assert.deepEqual(JSON.parse(retracted.stdout).sidecar.claims, [untouched])
   const afterRetraction = invoke("show")

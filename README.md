@@ -37,25 +37,33 @@ Alternatively, put `/path/to/cli-install/node_modules/.bin` on your `PATH`.
    ```sh
    opensmallwiki update --root . --page /openwiki/guide/setup.md <<'JSON'
    {
-     "add": [
+     "claims": [
        {
-         "id": "setup-entry",
          "statement": "The setup starts in src/setup.js.",
-         "evidence": ["repo://src/setup.js"]
+         "evidence": [{ "resource": "repo://src/setup.js" }]
        }
      ],
-     "revise": [],
-     "retract": []
+      "confirmedClaimIds": [],
+      "retractedClaimIds": []
    }
    JSON
    ```
 
-   `add` accepts an optional ID; the CLI generates a UUID if omitted. A
-   `revise` entry supplies an existing `id`, a replacement `statement`, and its
-   complete `evidence` array. `retract` contains existing IDs to remove.
+   A `claims` entry without an ID adds a Claim with a generated UUID. To revise,
+   supply an existing `id`, a replacement `statement`, and the complete
+    `evidence` array. Use `confirmedClaimIds` for existing Claims whose
+    statements and evidence resources remain unchanged after review; their
+    evidence hashes are refreshed from the current files. For example:
+
+    ```json
+    { "confirmedClaimIds": ["claim-id"] }
+    ```
+
+    Confirmation fails if an evidence file is missing or unsupported.
+    `retractedClaimIds` contains existing IDs to remove.
    Unspecified Claims retain their IDs, statements and stored evidence.
    Duplicate decisions and unknown IDs are rejected. Evidence must be existing
-   whole files in the repository, expressed as `repo://path/to/file`. Ordinary
+   whole files in the repository, expressed as `{ "resource": "repo://path/to/file" }`. Ordinary
    dotfiles such as `repo://.github/workflows/ci.yml` are supported; Git
    metadata and Wiki files are excluded. Paths are literal: percent-encoded
    paths, line ranges and external resources are not supported for new or
@@ -74,7 +82,7 @@ do; do not automatically retry**. The update command reads at most 1 MiB of
 UTF-8 JSON.
 
 The sidecar is stored under `openwiki/.claims/`, with a hash of the current
-Markdown bytes and hashes for the explicitly added or revised file evidence.
+Markdown bytes and hashes for explicitly added, revised or confirmed file evidence.
 Evidence hashes use raw file bytes. OpenWiki 0.9.0 instead decodes file content
 as UTF-8 before hashing, so evidence containing invalid UTF-8 can have a
 different version even when the file is unchanged.
