@@ -1,0 +1,19 @@
+name: OpenSmallWiki Claims Check
+description: Check materialized Wiki Claims and file evidence without a model
+inputs:
+  root:
+    description: Repository root relative to the GitHub workspace
+    required: false
+    default: "."
+outputs:
+  status:
+    description: ok, empty, issues, or error for files present in the checkout
+    value: ${{ steps.check.outputs.status }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        INPUT_ROOT: ${{ inputs.root }}
+      run: node "$GITHUB_ACTION_PATH/action/check.mjs"

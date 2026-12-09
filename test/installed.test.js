@@ -1,0 +1,84 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { basename, dirname, join, resolve } from "node:path"
+
+test("offline installed CLI and packaged Action work on a disposable Wiki", { timeout: 60000 }, async t => {
+  const root = await mkdtemp(join(process.env.OPENCODE_TEST_TMP || tmpdir(), "claims-installed-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const workspace = join(root, "workspace"), install = join(root, "install")
+  const home = join(root, "home"), cache = join(root, "cache"), output = join(root, "output")
+  for (const path of [workspace, install, home, cache]) await mkdir(path)
+  await mkdir(join(workspace, "openwiki"))
+  await writeFile(join(workspace, "openwiki", "a.md"), "# Initial\n")
+  await writeFile(join(workspace, "source.js"), "first\n")
+  await writeFile(output, "")
+  const env = {
+    ...process.env, HOME: home, PATH: `${dirname(process.execPath)}:${process.env.PATH}`,
+    npm_config_cache: cache, npm_config_offline: "true",
+    npm_config_userconfig: join(home, "npmrc"), npm_config_globalconfig: join(home, "global-npmrc"),
+    npm_config_update_notifier: "false",
+  }
+  const npm = args => {
+    const result = spawnSync("npm", args, { cwd: resolve("."), env, encoding: "utf8", timeout: 30000 })
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout
+  }
+  const packed = JSON.parse(npm(["pack", "--offline", "--ignore-scripts", "--json", "--pack-destination", root]))
+  assert.equal(packed.length, 1)
+  assert.equal(basename(packed[0].filename), packed[0].filename)
+  const packedFiles = packed[0].files.map(file => file.path).sort()
+  assert.deepEqual(packedFiles, [
+    "LICENSE", "README.md", "action.yml", "action/check.mjs", "bin/opensmallwiki.js",
+    "package.json", "src/check-wiki.js", "src/claims.js", "src/json.js",
+  ].sort())
+  npm(["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", install,
+    join(root, packed[0].filename)])
+  const cli = join(install, "node_modules", ".bin", "opensmallwiki")
+  const action = join(install, "node_modules", "opensmallwiki", "action", "check.mjs")
+  const run = (command, args, input, extra = {}) => spawnSync(command, args, {
+    cwd: workspace, env: { ...env, ...extra }, input, encoding: "utf8", timeout: 10000,
+  })
+  const invoke = (operation, decisions) => run(cli, [operation, "--root", workspace, "--page", "/openwiki/a.md"],
+    decisions === undefined ? undefined : JSON.stringify(decisions))
+  const added = invoke("update", { add: [
+    { statement: "Keep", evidence: ["repo://source.js"] },
+    { id: "change", statement: "Change", evidence: ["repo://source.js"] },
+  ] })
+  assert.equal(added.status, 0, added.stderr)
+  const untouched = JSON.parse(added.stdout).sidecar.claims[0]
+  assert.match(untouched.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u)
+  await writeFile(join(workspace, "openwiki", "a.md"), "# Edited directly\n")
+  assert.equal(invoke("check").status, 2)
+  const revised = invoke("update", { revise: [{ id: "change", statement: "Revised", evidence: ["repo://source.js"] }] })
+  assert.equal(revised.status, 0, revised.stderr)
+  const shown = invoke("show")
+  assert.equal(shown.status, 0, shown.stderr)
+  assert.deepEqual(JSON.parse(shown.stdout).sidecar.claims.map(claim => [claim.id, claim.statement]),
+    [[untouched.id, "Keep"], ["change", "Revised"]])
+  assert.equal(invoke("check").status, 0)
+  const retracted = invoke("update", { retract: ["change"] })
+  assert.equal(retracted.status, 0, retracted.stderr)
+  assert.deepEqual(JSON.parse(retracted.stdout).sidecar.claims, [untouched])
+  const afterRetraction = invoke("show")
+  assert.equal(afterRetraction.status, 0, afterRetraction.stderr)
+  assert.deepEqual(JSON.parse(afterRetraction.stdout).sidecar.claims, [untouched])
+  assert.equal(invoke("check").status, 0)
+  assert.equal(await readFile(join(workspace, "openwiki", "a.md"), "utf8"), "# Edited directly\n")
+  const page = await readFile(join(workspace, "openwiki", "a.md"))
+  const sidecar = await readFile(join(workspace, "openwiki", ".claims", "a.json"))
+  const actionEnv = { GITHUB_WORKSPACE: workspace, INPUT_ROOT: ".", GITHUB_OUTPUT: output }
+  const checked = run(process.execPath, [action], undefined, actionEnv)
+  assert.equal(checked.status, 0, checked.stderr)
+  assert.equal(JSON.parse(checked.stdout).status, "ok")
+  assert.deepEqual(await readFile(join(workspace, "openwiki", "a.md")), page)
+  assert.deepEqual(await readFile(join(workspace, "openwiki", ".claims", "a.json")), sidecar)
+  await writeFile(join(workspace, "source.js"), "changed\n")
+  const stale = run(process.execPath, [action], undefined, actionEnv)
+  assert.equal(stale.status, 1)
+  assert.ok(JSON.parse(stale.stdout).issues.some(issue => issue.code === "evidence_changed"))
+  assert.equal(await readFile(output, "utf8"), "status=ok\nstatus=issues\n")
+})

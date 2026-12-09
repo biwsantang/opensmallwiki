@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [20, 22, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Run test suite
+        run: npm test
+      - name: Create disposable Wiki fixture
+        id: fixture
+        shell: bash
+        run: |
+          root="$(mktemp -d "$GITHUB_WORKSPACE/.ci-wiki.XXXXXX")"
+          echo "root=${root#"$GITHUB_WORKSPACE"/}" >> "$GITHUB_OUTPUT"
+          mkdir "$root/openwiki"
+          printf '# Test page\n' > "$root/openwiki/page.md"
+          printf 'source\n' > "$root/source.txt"
+          printf '%s\n' '{"add":[{"id":"test","statement":"Test claim","evidence":["repo://source.txt"]}]}' |
+            node bin/opensmallwiki.js update --root "$root" --page /openwiki/page.md
+      - name: Check valid Wiki with composite Action
+        id: valid
+        uses: ./
+        with:
+          root: ${{ steps.fixture.outputs.root }}
+      - name: Verify success output
+        shell: bash
+        env:
+          STATUS: ${{ steps.valid.outputs.status }}
+        run: test "$STATUS" = ok
+      - name: Change evidence
+        shell: bash
+        env:
+          ROOT: ${{ steps.fixture.outputs.root }}
+        run: printf 'changed\n' > "$GITHUB_WORKSPACE/$ROOT/source.txt"
+      - name: Check stale Wiki with composite Action
+        id: stale
+        continue-on-error: true
+        uses: ./
+        with:
+          root: ${{ steps.fixture.outputs.root }}
+      - name: Verify stale check fails and reports issues
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.stale.outcome }}
+          STATUS: ${{ steps.stale.outputs.status }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$STATUS" = issues

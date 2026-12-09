@@ -1,0 +1,13 @@
+{
+  "name": "opensmallwiki",
+  "version": "0.1.0",
+  "description": "Model-free per-page Wiki Claims CLI and read-only checker",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "repository": { "type": "git", "url": "https://github.com/biwsantang/opensmallwiki.git" },
+  "files": ["bin/", "src/", "action/", "action.yml"],
+  "engines": { "node": ">=20" },
+  "bin": { "opensmallwiki": "./bin/opensmallwiki.js" },
+  "scripts": { "test": "node --test" }
+}
