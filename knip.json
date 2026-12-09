@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["action/check.mjs", "scripts/*.mjs", "test/*.test.js"],
+  "project": ["bin/**/*.js", "src/**/*.js", "action/**/*.mjs", "scripts/**/*.mjs", "test/*.test.js"],
+  "ignoreIssues": { "src/vendor/**": ["exports"] }
+}

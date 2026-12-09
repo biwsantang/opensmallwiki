@@ -5,11 +5,38 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "repository": { "type": "git", "url": "https://github.com/biwsantang/opensmallwiki.git" },
-  "files": ["bin/", "src/", "action/", "action.yml"],
-  "engines": { "node": ">=20" },
-  "bin": { "opensmallwiki": "./bin/opensmallwiki.js" },
-  "dependencies": { "yaml": "2.9.0" },
-  "bundleDependencies": ["yaml"],
-  "scripts": { "test": "node --test" }
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/biwsantang/opensmallwiki.git"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "action/",
+    "action.yml"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "opensmallwiki": "./bin/opensmallwiki.js"
+  },
+  "dependencies": {
+    "yaml": "2.9.0"
+  },
+  "bundleDependencies": [
+    "yaml"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "check": "biome check .",
+    "format": "biome format --write .",
+    "knip": "knip"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "26.6.11",
+    "knip": "6.54.0",
+    "typescript": "7.0.2"
+  }
 }

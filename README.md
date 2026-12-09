@@ -209,6 +209,13 @@ The output-path checks are not atomic against concurrent filesystem changes.
 Run `npm test` in this checkout. Tests use disposable fixtures; they do not
 establish hosted GitHub Actions behavior.
 
+For development, run `npm ci --ignore-scripts`, then `npm run check` for
+Biome formatting and lint, and `npm run knip` for unused files, exports and
+dependencies. `npm run format` formats authored JavaScript; vendored OpenWiki
+code and upstream fixtures are excluded. Knip 6 requires Node 20.19 or later
+for development; the CLI itself continues to support Node 20 and later.
+CI also checks workflow files with actionlint.
+
 The round-trip fixture includes the complete OpenWiki v0.9.0 quickstart page,
 its Claims sidecar and referenced files from the pinned upstream commit. Three
 evidence versions in that upstream snapshot differ from the corresponding

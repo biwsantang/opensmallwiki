@@ -1,0 +1,19 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "files": {
+    "includes": [
+      "bin/**/*.js",
+      "src/**/*.js",
+      "!src/vendor",
+      "action/**/*.mjs",
+      "scripts/**/*.mjs",
+      "test/**/*.js",
+      "!test/fixtures"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2 },
+  "javascript": {
+    "formatter": { "quoteStyle": "double", "semicolons": "asNeeded" }
+  },
+  "assist": { "enabled": false }
+}
