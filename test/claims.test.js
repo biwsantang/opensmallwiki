@@ -19,7 +19,7 @@ async function fixture(t) {
   return root
 }
 
-test("sparse decisions preserve unspecified Claims and Markdown", async t => {
+test("sparse decisions preserve unspecified Claims and authored Markdown body", async t => {
   const root = await fixture(t), page = "/openwiki/a.md"
   const input = { claims: [
     { statement: "First", evidence: [{ resource: "repo://src/a.js" }] },
@@ -34,13 +34,16 @@ test("sparse decisions preserve unspecified Claims and Markdown", async t => {
   const next = await update(root, page, { claims: [{ id: firstId, statement: "Revised", evidence: [{ resource: "repo://src/a.js" }] }] })
   assert.deepEqual(next.sidecar.claims[1], originalSecond)
   assert.equal(next.sidecar.claims[0].id, firstId)
-  assert.equal(await readFile(join(root, "openwiki/a.md"), "utf8"), "# Edited by OpenCode\n")
+  assert.ok((await readFile(join(root, "openwiki/a.md"), "utf8")).endsWith("# Edited by OpenCode\n"))
   assert.equal((await check(root, page)).status, "ok")
   await writeFile(join(root, "src/b.js"), "changed\n")
   assert.deepEqual((await check(root, page)).issues.map(issue => issue.code), ["evidence_changed"])
-  await update(root, page, { retractedClaimIds: [firstId] })
+  const before = await readFile(join(root, "openwiki/.claims/a.json"))
+  await assert.rejects(update(root, page, { retractedClaimIds: [firstId] }), /evidence_changed/)
+  assert.deepEqual(await readFile(join(root, "openwiki/.claims/a.json")), before)
+  await update(root, page, { retractedClaimIds: [firstId], confirmedClaimIds: [originalSecond.id] })
   assert.deepEqual((await show(root, page)).sidecar.claims.map(claim => claim.id), [originalSecond.id])
-  assert.deepEqual((await check(root, page)).issues.map(issue => issue.code), ["evidence_changed"])
+  assert.equal((await check(root, page)).status, "ok")
 })
 
 test("unsupported existing evidence is preserved and reported, not silently accepted", async t => {
@@ -63,14 +66,13 @@ test("unsupported existing evidence is preserved and reported, not silently acce
   ] }
   await writeFile(path, JSON.stringify({ ...created.sidecar, claims: [unsupportedResource] }))
   const beforeUnsupportedResource = await readFile(path)
-  await assert.rejects(update(root, page, { confirmedClaimIds: [existing.id] }), /whole-file/)
+  await assert.rejects(update(root, page, { confirmedClaimIds: [existing.id] }), /Unsupported evidence/)
   assert.deepEqual(await readFile(path), beforeUnsupportedResource)
   await writeFile(path, before)
-  const result = await update(root, page, { claims: [
+  await assert.rejects(update(root, page, { claims: [
     { statement: "New", evidence: [{ resource: "repo://src/b.js" }] },
-  ] })
-  assert.deepEqual(result.sidecar.claims[0], existing)
-  assert.equal(result.sidecar.verification, undefined)
+  ] }), /evidence_version_unsupported/)
+  assert.deepEqual(await readFile(path), before)
   const checked = await check(root, page)
   assert.equal(checked.status, "issues")
   assert.deepEqual(checked.issues.map(issue => issue.code), ["evidence_version_unsupported"])
@@ -86,19 +88,24 @@ test("confirmation refreshes evidence while preserving the Claim and unspecified
   await writeFile(join(root, "src/a.js"), "updated\n")
   assert.equal((await check(root, page)).issues.length, 2)
   const cli = resolve("bin/opensmallwiki.js")
-  const result = spawnSync(process.execPath, [cli, "update", "--root", root, "--page", page], {
+  const result = spawnSync(process.execPath, [cli, "update", "--json", "--root", root, "--page", page], {
     input: JSON.stringify({ confirmedClaimIds: [first.id] }), encoding: "utf8",
   })
-  assert.equal(result.status, 0, result.stderr)
-  const [confirmed, unchanged] = JSON.parse(result.stdout).sidecar.claims
+  assert.equal(result.status, 1)
+  assert.match(JSON.parse(result.stderr).error, /evidence_changed/)
+  const refreshed = spawnSync(process.execPath, [cli, "update", "--json", "--root", root, "--page", page], {
+    input: JSON.stringify({ confirmedClaimIds: [first.id, second.id] }), encoding: "utf8",
+  })
+  assert.equal(refreshed.status, 0, refreshed.stderr)
+  const [confirmed, other] = JSON.parse(refreshed.stdout).sidecar.claims
   assert.equal(confirmed.id, first.id)
   assert.equal(confirmed.statement, first.statement)
   assert.equal(confirmed.evidence[0].resource, first.evidence[0].resource)
   assert.notEqual(confirmed.evidence[0].version, first.evidence[0].version)
   assert.deepEqual(confirmed.evidence[1], first.evidence[1])
-  assert.deepEqual(unchanged, second)
-  assert.deepEqual((await check(root, page)).issues.map(issue => issue.claimId), [second.id])
-  await update(root, page, { confirmedClaimIds: [second.id] })
+  assert.equal(other.id, second.id)
+  assert.equal(other.statement, second.statement)
+  assert.notEqual(other.evidence[0].version, second.evidence[0].version)
   assert.equal((await check(root, page)).status, "ok")
   await rm(join(root, "src/b.js"))
   const path = join(root, "openwiki/.claims/a.json"), before = await readFile(path)
@@ -132,6 +139,24 @@ test("invalid decisions and unsafe evidence do not change the sidecar", async t 
   await assert.rejects(show(root, "/openwiki/../outside.md"))
 })
 
+test("unresolved untouched evidence blocks update before any write", async t => {
+  const root = await fixture(t), page = "/openwiki/a.md"
+  const created = await update(root, page, { claims: [
+    { statement: "First", evidence: [{ resource: "repo://src/a.js" }] },
+    { statement: "Second", evidence: [{ resource: "repo://src/b.js" }] },
+  ] })
+  const sidecar = join(root, "openwiki/.claims/a.json"), markdown = join(root, "openwiki/a.md")
+  const beforeSidecar = await readFile(sidecar), beforeMarkdown = await readFile(markdown)
+  await rm(join(root, "src/b.js"))
+  await assert.rejects(update(root, page, { claims: [
+    { id: created.sidecar.claims[0].id, statement: "Revised", evidence: [{ resource: "repo://src/a.js" }] },
+  ] }), /evidence_unresolved/)
+  assert.deepEqual(await readFile(sidecar), beforeSidecar)
+  assert.deepEqual(await readFile(markdown), beforeMarkdown)
+  await update(root, page, { retractedClaimIds: [created.sidecar.claims[1].id] })
+  assert.equal((await check(root, page)).status, "ok")
+})
+
 test("whole-file evidence supports dotfiles but not Git metadata or traversal", async t => {
   const root = await fixture(t), page = "/openwiki/a.md"
   await mkdir(join(root, ".github", "workflows"), { recursive: true })
@@ -143,7 +168,7 @@ test("whole-file evidence supports dotfiles but not Git metadata or traversal", 
   const sidecar = join(root, "openwiki/.claims/a.json"), before = await readFile(sidecar)
   for (const resource of ["repo://.git/config", "repo://.GIT/config", "repo://src/.git/config",
     "repo://.github/../.git/config", "repo://src/./a.js", "repo://src//a.js",
-    "repo://src\\a.js", "repo://src/a.js#L1", "repo://openwiki/a.md", "repo://OPENWIKI/a.md"]) {
+    "repo://src\\a.js", "repo://openwiki/a.md", "repo://OPENWIKI/a.md"]) {
     await assert.rejects(update(root, page, { claims: [{ statement: "Invalid", evidence: [{ resource }] }] }))
     assert.deepEqual(await readFile(sidecar), before)
   }
@@ -151,7 +176,7 @@ test("whole-file evidence supports dotfiles but not Git metadata or traversal", 
   assert.deepEqual((await check(root, page)).issues.map(issue => issue.code), ["evidence_changed"])
 })
 
-test("whole-file evidence hashes raw bytes, including non-UTF-8 files", async t => {
+test("whole-file evidence hashes UTF-8 decoded text like OpenWiki", async t => {
   const root = await fixture(t), page = "/openwiki/a.md"
   const file = join(root, "src/a.js")
   const version = bytes => `repo-file-v1:sha256:${createHash("sha256").update(bytes).digest("hex")}`
@@ -164,15 +189,17 @@ test("whole-file evidence hashes raw bytes, including non-UTF-8 files", async t 
   const invalid = Buffer.from([0x61, 0xff])
   await writeFile(file, invalid)
   result = await update(root, page, { claims: [{ id, statement: "Source", evidence: [{ resource: "repo://src/a.js" }] }] })
-  assert.equal(result.sidecar.claims[0].evidence[0].version, version(invalid))
+  assert.equal(result.sidecar.claims[0].evidence[0].version, version(invalid.toString("utf8")))
   assert.notEqual(version(invalid), version(invalid.toString("utf8")))
   await writeFile(file, Buffer.from([0x61, 0xfe]))
+  assert.equal((await check(root, page)).status, "ok") // Both decode to the same replacement character.
+  await writeFile(file, "different\n")
   assert.deepEqual((await check(root, page)).issues.map(issue => issue.code), ["evidence_changed"])
 })
 
-test("CLI end-to-end reports missing and changed evidence without editing pages", async t => {
+test("CLI end-to-end reports missing and changed evidence without changing page body", async t => {
   const root = await fixture(t), page = "/openwiki/a.md", cli = resolve("bin/opensmallwiki.js")
-  const run = (action, input) => spawnSync(process.execPath, [cli, action, "--root", root, "--page", page],
+  const run = (action, input) => spawnSync(process.execPath, [cli, action, "--json", "--root", root, "--page", page],
     { input, encoding: "utf8" })
   assert.equal(run("check").status, 2)
   const added = run("update", JSON.stringify({ claims: [{ statement: "A", evidence: [{ resource: "repo://src/a.js" }] }] }))
@@ -183,14 +210,14 @@ test("CLI end-to-end reports missing and changed evidence without editing pages"
   const missing = run("check")
   assert.equal(missing.status, 2)
   assert.equal(JSON.parse(missing.stdout).issues[0].code, "evidence_unresolved")
-  assert.equal(await readFile(join(root, "openwiki/a.md"), "utf8"), "# A\n")
+  assert.ok((await readFile(join(root, "openwiki/a.md"), "utf8")).endsWith("# A\n"))
 })
 
 test("ambiguous decisions and sidecars are rejected", async t => {
   const root = await fixture(t), page = "/openwiki/a.md", cli = resolve("bin/opensmallwiki.js")
   assert.deepEqual(parseJson('{"a":[{"id":1},{"id":2}]}'), { a: [{ id: 1 }, { id: 2 }] })
   assert.throws(() => parseJson('{"a":1,"\\u0061":2}'), /Duplicate/)
-  const result = spawnSync(process.execPath, [cli, "update", "--root", root, "--page", page],
+  const result = spawnSync(process.execPath, [cli, "update", "--json", "--root", root, "--page", page],
     { input: '{"claims":[],"\\u0063laims":[]}', encoding: "utf8" })
   assert.equal(result.status, 1)
   assert.equal((await show(root, page)).sidecar, null)
@@ -246,7 +273,7 @@ test("uncertain sidecar save is reported once without retrying", async t => {
     const [cli, root, calls] = process.argv.slice(1)
     fsp.rename = async () => { fs.appendFileSync(calls, "rename\\n"); throw new Error("synthetic rename failure") }
     syncBuiltinESMExports()
-    process.argv = [process.execPath, cli, "update", "--root", root, "--page", "/openwiki/a.md"]
+    process.argv = [process.execPath, cli, "update", "--json", "--root", root, "--page", "/openwiki/a.md"]
     await import(pathToFileURL(cli).href)
   `
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, cli, root, calls], {
@@ -255,7 +282,7 @@ test("uncertain sidecar save is reported once without retrying", async t => {
   })
   assert.equal(result.status, 3, result.stderr)
   assert.equal(JSON.parse(result.stderr).code, "uncertain")
-  assert.match(JSON.parse(result.stderr).error, /inspect sidecar before retrying/i)
+  assert.match(JSON.parse(result.stderr).error, /inspect page and sidecar before retrying/i)
   assert.equal(await readFile(calls, "utf8"), "rename\n")
   assert.deepEqual(await readFile(sidecar), before)
   assert.equal((await show(root, page)).sidecar.claims[0].statement, "A")

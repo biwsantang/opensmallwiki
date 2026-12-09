@@ -2,6 +2,9 @@ import { createHash, randomUUID } from "node:crypto"
 import { lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { parseJson } from "./json.js"
+import { RepositoryEvidenceResolver, parseLineRangeVersion } from "./vendor/openwiki/resolver.js"
+import { parseRepositoryEvidenceResource } from "./vendor/openwiki/resource.js"
+import { OpenWikiIgnore } from "./vendor/openwiki/ignore.js"
 
 const digest = bytes => `sha256:${createHash("sha256").update(bytes).digest("hex")}`
 const text = value => typeof value === "string" && value.length > 0 && value.trim() === value && !/[\u0000-\u001f\u007f]/u.test(value)
@@ -27,7 +30,7 @@ function pageParts(page) {
   if (typeof page !== "string" || !page.startsWith("/openwiki/") || !page.endsWith(".md"))
     throw new ClaimsError("Page must be an /openwiki/... .md path")
   const parts = pathParts(page.slice("/openwiki/".length))
-  if (parts.length === 1 && ["index.md", "log.md", "instructions.md"].includes(parts[0].toLowerCase()))
+  if (["index.md", "log.md", "instructions.md"].includes(parts.at(-1).toLowerCase()))
     throw new ClaimsError("Structural pages do not own Claims")
   return parts
 }
@@ -74,23 +77,29 @@ function validateSidecar(value) {
   return value
 }
 
-function evidenceParts(resource) {
-  if (typeof resource !== "string" || !resource.startsWith("repo://") || /[?#%]/u.test(resource))
-    throw new ClaimsError("Only whole-file repo:// evidence is supported")
-  const path = resource.slice("repo://".length)
-  const parts = path.split("/")
-  if (!text(path) || path.includes("\\") ||
-      parts.some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))
-    throw new ClaimsError("Invalid evidence path")
-  if (parts[0].toLowerCase() === "openwiki") throw new ClaimsError("Wiki files cannot be evidence")
-  return parts
+function supportedEvidence(item) {
+  try {
+    const parsed = parseRepositoryEvidenceResource(item.resource)
+    return parsed.range ? Boolean(parseLineRangeVersion(item.version)) : evidencePattern.test(item.version)
+  } catch {
+    return false
+  }
 }
 
-async function evidenceVersion(root, resource) {
-  const path = await safePath(root, evidenceParts(resource))
-  const info = await lstat(path)
-  if (!info.isFile()) throw new ClaimsError("Evidence is not a regular file")
-  return `repo-file-v1:${digest(await readFile(path))}`
+async function resolveEvidence(root, resource, previousVersion) {
+  const rawPath = resource.slice("repo://".length).split("#")[0]
+  let decoded
+  try { decoded = decodeURIComponent(rawPath) } catch { throw new ClaimsError("Invalid evidence path encoding") }
+  if (decoded.includes("\\") || decoded.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))
+    throw new ClaimsError("Invalid evidence path")
+  const parsed = parseRepositoryEvidenceResource(resource)
+  // Preserve the local no-symlink-components rule in addition to upstream's
+  // physical path checks.
+  await safePath(root, parsed.path.split("/"))
+  const openWikiIgnore = await OpenWikiIgnore.load(root)
+  const result = await new RepositoryEvidenceResolver({ rootDir: root, openWikiIgnore }).resolve(resource, previousVersion)
+  if (!result) throw new ClaimsError("Evidence file or line range cannot be resolved")
+  return result.evidence
 }
 
 async function location(rootInput, page) {
@@ -119,30 +128,35 @@ export async function show(root, page) {
   return { page, sidecar: await readSidecar(paths.sidecar) }
 }
 
-export async function check(root, page) {
-  const paths = await location(root, page)
-  const sidecar = await readSidecar(paths.sidecar)
-  if (!sidecar) return { page, status: "issues", issues: [{ code: "sidecar_missing" }] }
+async function evidenceIssues(root, claims) {
   const issues = []
-  if (digest(await readFile(paths.markdown)) !== sidecar.pageVersion) issues.push({ code: "page_changed" })
-  for (const claim of sidecar.claims) {
+  for (const claim of claims) {
     for (const item of claim.evidence) {
-      if (!evidencePattern.test(item.version)) {
+      if (!supportedEvidence(item)) {
         issues.push({ code: "evidence_version_unsupported", claimId: claim.id, resource: item.resource })
         continue
       }
       try {
-        if (await evidenceVersion(paths.root, item.resource) !== item.version)
+        if ((await resolveEvidence(root, item.resource, item.version)).version !== item.version)
           issues.push({ code: "evidence_changed", claimId: claim.id, resource: item.resource })
       } catch (error) {
         issues.push({ code: "evidence_unresolved", claimId: claim.id, resource: item.resource, message: error.message })
       }
     }
   }
+  return issues
+}
+
+export async function check(root, page) {
+  const paths = await location(root, page)
+  const sidecar = await readSidecar(paths.sidecar)
+  if (!sidecar) return { page, status: "issues", issues: [{ code: "sidecar_missing" }] }
+  const issues = await evidenceIssues(paths.root, sidecar.claims)
+  if (digest(await readFile(paths.markdown)) !== sidecar.pageVersion) issues.unshift({ code: "page_changed" })
   return { page, status: issues.length ? "issues" : "ok", issues }
 }
 
-export async function update(root, page, decisions) {
+export async function update(root, page, decisions, onSummary = () => {}) {
   if (!keys(decisions, ["claims", "confirmedClaimIds", "retractedClaimIds"]) ||
       ["claims", "confirmedClaimIds", "retractedClaimIds"].some(key => decisions[key] !== undefined && !Array.isArray(decisions[key])))
     throw new ClaimsError("Expected claims, confirmedClaimIds and retractedClaimIds arrays")
@@ -150,6 +164,7 @@ export async function update(root, page, decisions) {
   const old = await readSidecar(paths.sidecar)
   const claims = new Map((old?.claims ?? []).map(claim => [claim.id, claim]))
   const touched = new Set()
+  const summary = { added: [], revised: [], confirmed: [], retracted: [] }
   async function build(input) {
     if (!keys(input, ["id", "statement", "evidence"]) ||
         (input.id !== undefined && !text(input.id)) || !text(input.statement) ||
@@ -165,10 +180,13 @@ export async function update(root, page, decisions) {
       if (!keys(item, ["resource"])) throw new ClaimsError("Invalid evidence")
       const { resource } = item
       if (!text(resource) || seen.has(resource)) throw new ClaimsError("Invalid or duplicate evidence resource")
-      seen.add(resource)
-      evidence.push({ resource, version: await evidenceVersion(paths.root, resource) })
+      const resolved = await resolveEvidence(paths.root, resource)
+      if (seen.has(resolved.resource)) throw new ClaimsError("Invalid or duplicate evidence resource")
+      seen.add(resolved.resource)
+      evidence.push(resolved)
     }
     claims.set(id, { id, statement: input.statement, evidence })
+    summary[isAdd ? "added" : "revised"].push(id)
   }
   for (const item of decisions.claims ?? []) await build(item)
   for (const id of decisions.confirmedClaimIds ?? []) {
@@ -176,37 +194,59 @@ export async function update(root, page, decisions) {
     touched.add(id)
     const claim = claims.get(id), evidence = []
     for (const item of claim.evidence) {
-      if (!evidencePattern.test(item.version)) throw new ClaimsError("Unsupported evidence version")
-      evidence.push({ resource: item.resource, version: await evidenceVersion(paths.root, item.resource) })
+      if (!supportedEvidence(item)) throw new ClaimsError("Unsupported evidence version")
+      evidence.push(await resolveEvidence(paths.root, item.resource, item.version))
     }
     claims.set(id, { ...claim, evidence })
+    summary.confirmed.push(id)
   }
   for (const id of decisions.retractedClaimIds ?? []) {
     if (!text(id) || touched.has(id) || !claims.has(id)) throw new ClaimsError("Duplicate decision or unknown Claim ID")
     touched.add(id)
     claims.delete(id)
+    summary.retracted.push(id)
   }
-  // The page is edited independently, so no earlier verification event is
-  // carried forward or invented by a Claims update.
-  const sidecar = { schemaVersion: 1, pageVersion: digest(await readFile(paths.markdown)), claims: [...claims.values()] }
+  const issues = await evidenceIssues(paths.root, [...claims.values()])
+  if (issues.length) {
+    const detail = issues.map(issue => `${issue.code}: ${issue.claimId} (${issue.resource})`).join("; ")
+    throw new ClaimsError(`Cannot update: resulting Claims have evidence issues: ${detail}`)
+  }
+  const resultClaims = [...claims.values()]
+  const packageVersion = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version
+  const verification = resultClaims.length ? { by: `opensmallwiki/${packageVersion}`, at: new Date().toISOString() } : undefined
+  const { projectMetadata } = await import("./metadata.js")
+  const currentPage = await readFile(paths.markdown)
+  const nextPage = projectMetadata(currentPage, page, resultClaims, verification)
+  const sidecar = { schemaVersion: 1, pageVersion: digest(nextPage), claims: resultClaims,
+    ...(verification ? { verification } : {}) }
   await mkdir(dirname(paths.sidecar), { recursive: true })
   await safePath(paths.root, ["openwiki", ".claims", ...pageParts(page).slice(0, -1)])
-  const temporary = `${paths.sidecar}.${randomUUID()}.tmp`
-  let handle
+  const sidecarTemp = `${paths.sidecar}.${randomUUID()}.tmp`
+  const pageTemp = `${paths.markdown}.${randomUUID()}.tmp`
+  const prepared = []
   try {
-    handle = await open(temporary, "wx")
+    const handle = await open(sidecarTemp, "wx")
+    prepared.push(sidecarTemp)
     try {
       await handle.writeFile(`${JSON.stringify(sidecar, null, 2)}\n`)
     } finally {
       await handle.close()
     }
+    if (!nextPage.equals(currentPage)) {
+      const info = await lstat(paths.markdown)
+      const pageHandle = await open(pageTemp, "wx", info.mode & 0o777)
+      prepared.push(pageTemp)
+      try { await pageHandle.writeFile(nextPage) } finally { await pageHandle.close() }
+    }
     try {
-      await rename(temporary, paths.sidecar)
+      if (prepared.includes(pageTemp)) await rename(pageTemp, paths.markdown)
+      await rename(sidecarTemp, paths.sidecar)
     } catch (error) {
-      throw new ClaimsError(`Save outcome uncertain; inspect sidecar before retrying: ${error.message}`, "uncertain")
+      throw new ClaimsError(`Save outcome uncertain; inspect page and sidecar before retrying: ${error.message}`, "uncertain")
     }
   } finally {
-    if (handle) await unlink(temporary).catch(() => {})
+    for (const temporary of prepared) await unlink(temporary).catch(() => {})
   }
+  onSummary(summary)
   return { page, sidecar }
 }

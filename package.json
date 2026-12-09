@@ -9,5 +9,7 @@
   "files": ["bin/", "src/", "action/", "action.yml"],
   "engines": { "node": ">=20" },
   "bin": { "opensmallwiki": "./bin/opensmallwiki.js" },
+  "dependencies": { "yaml": "2.9.0" },
+  "bundleDependencies": ["yaml"],
   "scripts": { "test": "node --test" }
 }

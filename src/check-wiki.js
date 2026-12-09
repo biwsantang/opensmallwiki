@@ -1,9 +1,9 @@
 import { lstat, readdir, realpath } from "node:fs/promises"
 import { join } from "node:path"
-import { check } from "./claims.js"
+import { check, show } from "./claims.js"
 
 // Inspect only files present in this checkout. Never fetch missing Git objects.
-export async function checkWiki(rootInput) {
+async function discover(rootInput) {
   const root = await realpath(rootInput)
   const wiki = join(root, "openwiki")
   const info = await lstat(wiki)
@@ -18,10 +18,10 @@ export async function checkWiki(rootInput) {
       } else if (entry.isDirectory()) await walk(path, next, claims)
       else if (entry.isFile() && entry.name.endsWith(claims ? ".json" : ".md")) {
         if (claims) sidecars.push(next)
-        else if (next.length !== 1 || !["index.md", "log.md", "instructions.md"].includes(entry.name.toLowerCase()))
+        else if (!["index.md", "log.md", "instructions.md"].includes(entry.name.toLowerCase()))
           pages.push(next)
       } else if (!entry.isFile() && entry.name.endsWith(claims ? ".json" : ".md") &&
-          (claims || next.length !== 1 || !["index.md", "log.md", "instructions.md"].includes(entry.name.toLowerCase()))) {
+          (claims || !["index.md", "log.md", "instructions.md"].includes(entry.name.toLowerCase()))) {
         issues.push({ code: "unsupported_file_type", path: [...(claims ? [".claims"] : []), ...next].join("/") })
       }
     }
@@ -41,6 +41,28 @@ export async function checkWiki(rootInput) {
     const name = parts.join("/").replace(/\.json$/u, ".md")
     if (!pageNames.has(name)) issues.push({ code: "orphan_sidecar", page: `/openwiki/${name}` })
   }
+  return { root, pages, issues }
+}
+
+export async function listWiki(rootInput) {
+  const { root, pages, issues } = await discover(rootInput)
+  const results = []
+  for (const parts of pages) {
+    const page = `/openwiki/${parts.join("/")}`
+    try {
+      const { sidecar } = await show(root, page)
+      results.push({ page, sidecar: sidecar ? "present" : "missing", claims: sidecar?.claims.length ?? null })
+    } catch (error) {
+      results.push({ page, sidecar: "invalid", claims: null })
+      issues.push({ code: "page_read_error", page, message: error.message })
+    }
+  }
+  results.sort((a, b) => a.page.localeCompare(b.page))
+  return { scope: "materialized", pages: results, issues }
+}
+
+export async function checkWiki(rootInput) {
+  const { root, pages, issues } = await discover(rootInput)
   for (const parts of pages) {
     const page = `/openwiki/${parts.join("/")}`
     try {

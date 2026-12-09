@@ -1,0 +1,7 @@
+OpenWiki v0.9.0, https://github.com/langchain-ai/openwiki/tree/v0.9.0
+Repository evidence resolver, resource parser, and error types adapted from src/claims.
+Copyright (c) 2026. Licensed under MIT; see LICENSE.
+The ignore matcher is adapted from src/agent/openwiki-ignore.ts.
+The OKF source and verification projection follows src/okf/claim-sources.ts
+and src/okf/claims-verification.ts, with conservative YAML handling. OKF field
+validation and type/title derivation follow src/okf/frontmatter.ts.

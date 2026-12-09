@@ -138,7 +138,7 @@ test("a named-pipe sidecar is rejected without blocking the Action or CLI", {
   assert.ok(report.issues.some(issue => issue.code === "page_check_error"))
   for (const command of ["show", "check", "update"]) {
     const result = spawnSync(process.execPath, [resolve("bin/opensmallwiki.js"), command,
-      "--root", workspace, "--page", "/openwiki/page.md"], {
+      "--json", "--root", workspace, "--page", "/openwiki/page.md"], {
       input: "{}", encoding: "utf8", timeout: 2000,
     })
     assert.ifError(result.error)

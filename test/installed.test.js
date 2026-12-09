@@ -31,9 +31,13 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", { ti
   assert.equal(packed.length, 1)
   assert.equal(basename(packed[0].filename), packed[0].filename)
   const packedFiles = packed[0].files.map(file => file.path).sort()
-  assert.deepEqual(packedFiles, [
+  assert.ok(packedFiles.includes("node_modules/yaml/LICENSE"))
+  assert.ok(packedFiles.includes("node_modules/yaml/package.json"))
+  assert.deepEqual(packedFiles.filter(path => !path.startsWith("node_modules/yaml/")), [
     "LICENSE", "README.md", "action.yml", "action/check.mjs", "bin/opensmallwiki.js",
-    "package.json", "src/check-wiki.js", "src/claims.js", "src/json.js",
+    "package.json", "src/changes.js", "src/check-wiki.js", "src/claims.js", "src/init.js", "src/json.js", "src/metadata.js",
+    "src/vendor/openwiki/LICENSE", "src/vendor/openwiki/NOTICE", "src/vendor/openwiki/errors.js",
+    "src/vendor/openwiki/ignore.js", "src/vendor/openwiki/resolver.js", "src/vendor/openwiki/resource.js",
   ].sort())
   npm(["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", install,
     join(root, packed[0].filename)])
@@ -42,8 +46,15 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", { ti
   const run = (command, args, input, extra = {}) => spawnSync(command, args, {
     cwd: workspace, env: { ...env, ...extra }, input, encoding: "utf8", timeout: 10000,
   })
-  const invoke = (operation, decisions) => run(cli, [operation, "--root", workspace, "--page", "/openwiki/a.md"],
+  const invoke = (operation, decisions) => run(cli, [operation, "--json", "--root", workspace, "--page", "/openwiki/a.md"],
     decisions === undefined ? undefined : JSON.stringify(decisions))
+  assert.match(run(cli, ["--help"]).stdout, /check/u)
+  const initialized = run(cli, ["init", "--json"])
+  assert.equal(initialized.status, 0, initialized.stderr)
+  assert.ok(JSON.parse(initialized.stdout).created.includes("AGENTS.md"))
+  assert.match(await readFile(join(workspace, "AGENTS.md"), "utf8"), /OPENWIKI:START/u)
+  assert.match(run(cli, ["list"]).stdout, /\/openwiki\/a.md/u)
+  assert.equal(JSON.parse(run(cli, ["check", "--all", "--json"]).stdout).status, "issues")
   const added = invoke("update", { claims: [
     { statement: "Keep", evidence: [{ resource: "repo://source.js" }] },
     { statement: "Change", evidence: [{ resource: "repo://source.js" }] },
@@ -61,6 +72,7 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", { ti
   assert.deepEqual(JSON.parse(shown.stdout).sidecar.claims.map(claim => [claim.id, claim.statement]),
     [[untouched.id, "Keep"], [changeId, "Revised"]])
   assert.equal(invoke("check").status, 0)
+  assert.equal(JSON.parse(run(cli, ["check", "--all", "--json"]).stdout).status, "ok")
   const retracted = invoke("update", { retractedClaimIds: [changeId] })
   assert.equal(retracted.status, 0, retracted.stderr)
   assert.deepEqual(JSON.parse(retracted.stdout).sidecar.claims, [untouched])
@@ -68,7 +80,7 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", { ti
   assert.equal(afterRetraction.status, 0, afterRetraction.stderr)
   assert.deepEqual(JSON.parse(afterRetraction.stdout).sidecar.claims, [untouched])
   assert.equal(invoke("check").status, 0)
-  assert.equal(await readFile(join(workspace, "openwiki", "a.md"), "utf8"), "# Edited directly\n")
+  assert.ok((await readFile(join(workspace, "openwiki", "a.md"), "utf8")).endsWith("# Edited directly\n"))
   const page = await readFile(join(workspace, "openwiki", "a.md"))
   const sidecar = await readFile(join(workspace, "openwiki", ".claims", "a.json"))
   const actionEnv = { GITHUB_WORKSPACE: workspace, INPUT_ROOT: ".", GITHUB_OUTPUT: output }

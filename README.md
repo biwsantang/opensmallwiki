@@ -1,8 +1,8 @@
 # OpenSmallWiki
 
 A small, model-free tool for maintaining per-page Wiki Claims. OpenCode (or a
-person) researches the repository and edits Markdown; this CLI manages the
-corresponding Claims sidecar. It does not generate pages.
+person) researches the repository and writes page content; this CLI manages the
+corresponding Claims sidecar and synchronizes page frontmatter. It does not generate page content.
 
 This is an independent implementation, not a full OpenWiki lifecycle
 replacement. Its sidecar uses a similar version-1 shape, but compatibility with
@@ -10,7 +10,8 @@ every OpenWiki version or evidence format is not guaranteed.
 
 ## Requirements and workflow
 
-Node.js 20 or later is required. From this checkout, run the CLI with
+Node.js 20 or later is required. Run `npm ci --ignore-scripts` in a fresh source
+checkout before using update. From this checkout, run the CLI with
 `node /path/to/opensmallwiki/bin/opensmallwiki.js`; the commands below use the
 installed executable name `opensmallwiki`. To install a local checkout into a
 directory you choose without publishing it:
@@ -24,6 +25,34 @@ Alternatively, put `/path/to/cli-install/node_modules/.bin` on your `PATH`.
 `--root` defaults to the current directory; `--page` is a path such as
 `/openwiki/guide/setup.md`.
 
+```sh
+opensmallwiki init                   # create missing Wiki starter files
+opensmallwiki list                   # list materialized pages
+opensmallwiki check --all           # check materialized pages and sidecars
+opensmallwiki changes --since HEAD  # report committed, staged, unstaged and untracked changes
+opensmallwiki --help                 # command overview
+opensmallwiki --version
+```
+
+`init [path]` uses an existing directory and creates `openwiki/index.md` and
+`openwiki/INSTRUCTIONS.md` only when absent; existing Wiki files are preserved.
+It creates `AGENTS.md` if missing and maintains its own
+`<!-- OPENWIKI:START -->` … `<!-- OPENWIKI:END -->` block. An unambiguous
+older OpenSmallWiki block is migrated; conflicting blocks are rejected.
+If `CLAUDE.md` exists, it also maintains a block importing `@AGENTS.md`; it
+does not create `CLAUDE.md`. Text outside these blocks is preserved. Malformed
+or duplicate markers, links and non-regular instruction files are rejected.
+Initialization is not a transaction across files; inspect results after an error,
+and do not run concurrent writers. `list` does not check evidence hashes;
+it reports invalid sidecars and visible discovery issues. `check --all` uses
+the same materialized-file scope as the Action described below.
+
+`changes --since REV` reports changes from the selected Git commit to HEAD,
+followed by staged, unstaged and untracked changes, applying `.openwikiignore`.
+It needs an available baseline in a Git repository; it reports if the repository
+is shallow and does not fetch missing history. This is a research aid, not a
+guarantee of complete history or Wiki freshness.
+
 1. Edit the Markdown page directly.
 2. Inspect its existing Claims:
 
@@ -31,7 +60,7 @@ Alternatively, put `/path/to/cli-install/node_modules/.bin` on your `PATH`.
    opensmallwiki show --root . --page /openwiki/guide/setup.md
    ```
 
-   A missing sidecar is shown as `null`.
+   A missing sidecar is shown as `null` in JSON output.
 3. Submit explicit changes as one JSON object on standard input:
 
    ```sh
@@ -63,34 +92,56 @@ Alternatively, put `/path/to/cli-install/node_modules/.bin` on your `PATH`.
     `retractedClaimIds` contains existing IDs to remove.
    Unspecified Claims retain their IDs, statements and stored evidence.
    Duplicate decisions and unknown IDs are rejected. Evidence must be existing
-   whole files in the repository, expressed as `{ "resource": "repo://path/to/file" }`. Ordinary
+    repository files or line ranges, such as `{ "resource": "repo://src/main.js#L10-L24" }`. Ordinary
    dotfiles such as `repo://.github/workflows/ci.yml` are supported; Git
-   metadata and Wiki files are excluded. Paths are literal: percent-encoded
-   paths, line ranges and external resources are not supported for new or
-   revised Claims. Existing unspecified Claims with other evidence formats
-   are preserved, but the checker reports those formats as unsupported rather
-   than treating them as current.
+    metadata and Wiki files are excluded. Paths may use percent encoding;
+    external resources are not supported for new or revised Claims. Existing
+    unspecified Claims with other evidence formats are reported as unsupported.
+    Before saving, `update` checks the evidence of **all resulting Claims**;
+    if any is changed, unsupported or unresolved, the update fails before
+    changing either file. Explicitly confirm, revise or retract those Claims
+    as appropriate before saving.
 4. Check the page:
 
    ```sh
    opensmallwiki check --root . --page /openwiki/guide/setup.md
    ```
 
-Results are JSON. `check` exits 2 when it detects issues; errors exit 1. An
-uncertain sidecar save exits 3: **inspect the sidecar before deciding what to
+Output is human-readable text by default. Add `--json` for machine-readable
+output; the single-page `show`, `update`, and `check` JSON shapes are unchanged
+from the previous JSON-only interface. Errors go to stderr, as JSON when
+`--json` is set. `update` always reads its decisions as JSON from stdin.
+`check` and `list` exit 2 when they detect issues; errors exit 1. An
+uncertain save exits 3: **inspect both the page and sidecar before deciding what to
 do; do not automatically retry**. The update command reads at most 1 MiB of
 UTF-8 JSON.
 
 The sidecar is stored under `openwiki/.claims/`, with a hash of the current
-Markdown bytes and hashes for explicitly added, revised or confirmed file evidence.
-Evidence hashes use raw file bytes. OpenWiki 0.9.0 instead decodes file content
-as UTF-8 before hashing, so evidence containing invalid UTF-8 can have a
-different version even when the file is unchanged.
-Existing verification metadata is removed on update. An update—including an
-empty one—refreshes the page hash; that alone does not establish that the
-page, its Claims or its evidence have been reviewed or are complete. A check
-can detect changed files, not determine whether a Claim is true or all relevant
-files were included.
+Markdown bytes and hashes for explicitly added, revised or confirmed evidence.
+Repository evidence uses the OpenWiki v0.9.0 resolver: UTF-8-decoded text is
+hashed, and line-range versions contain relocation metadata. An unchanged range
+can move without being reported changed; confirmation records its new location.
+Changed ranges are reported, and ambiguous or missing ranges are unresolved.
+Earlier OpenSmallWiki releases hashed raw file bytes: existing evidence for files
+with invalid UTF-8 may report changed after this upgrade. Review and confirm it
+to refresh its version. Different invalid byte sequences can decode to the same
+replacement character and therefore have the same evidence hash.
+The adapted upstream resolver and its MIT notice are in `src/vendor/openwiki/`.
+Evidence resolution applies `.openwikiignore` rules and stricter local path
+checks; this is not a full OpenWiki lifecycle replacement. The ignore matcher
+does not restrict OpenCode's other tools.
+Each successful `update`, including an empty one, projects the resulting Claim
+evidence into the page's OKF `sources` and stamps an `opensmallwiki/<version>`
+verification event when Claims remain. It replaces previous OpenWiki or
+OpenSmallWiki verification events, preserves other actors and independently
+authored sources, and hashes the resulting Markdown. With no Claims it removes
+the tool-owned sources and verification. A missing or invalid type is derived as
+`Reference`, and a missing title in that case or an invalid title is derived
+from the first heading or filename. Other malformed recognized OKF fields and
+unparseable YAML are rejected before writing instead of being discarded.
+This conservative repair differs from OpenWiki's full repair behavior.
+The event records this update, not an independent guarantee of semantic truth,
+complete source coverage or Wiki freshness.
 
 **Use one writer at a time** for the Wiki and its Claims. There is no lock or
 transaction spanning Markdown and sidecar writes. Path checks reject existing
@@ -119,10 +170,10 @@ The Action also rejects output files with multiple hard links to avoid writing
 through an alias to a checkout file.
 
 The check covers **materialized, non-hidden files only**: factual Markdown pages
-under `openwiki/`, their sidecars and supported whole-file evidence. It reports
+under `openwiki/`, their sidecars and supported repository evidence. It reports
 missing, invalid or changed items, unsupported file types and orphan sidecars
-it can see. Root
-`index.md`, `log.md` and `instructions.md` are structural pages and excluded.
+it can see. `index.md`, `log.md` and `instructions.md` are structural pages
+and excluded at every Wiki directory level.
 Sparse or partial checkouts may omit relevant pages or evidence. For example,
 an `ok` result can miss an invalid sidecar excluded by sparse checkout. `ok`
 and `empty` are not claims of complete Wiki freshness, source coverage or factual
@@ -133,3 +184,10 @@ The output-path checks are not atomic against concurrent filesystem changes.
 
 Run `npm test` in this checkout. Tests use disposable fixtures; they do not
 establish hosted GitHub Actions behavior.
+
+The round-trip fixture includes the complete OpenWiki v0.9.0 quickstart page,
+its Claims sidecar and referenced files from the pinned upstream commit. Three
+evidence versions in that upstream snapshot differ from the corresponding
+source files; the test checks that they are reported and requires explicit
+confirmation before updating. This demonstrates a specific compatibility
+case, not compatibility with every OpenWiki page or release.
