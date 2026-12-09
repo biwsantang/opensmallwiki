@@ -80,7 +80,7 @@ test("Action reports malformed sidecars alongside other page issues", async t =>
   assert.ok(report.issues.some(issue => issue.page === "/openwiki/a.md" && issue.code === "page_check_error"))
   assert.ok(report.issues.some(issue => issue.page === "/openwiki/b.md" && issue.code === "page_changed"))
   assert.deepEqual(await readFile(broken), before)
-  assert.equal(await readFile(output, "utf8"), "status=issues\n")
+  assert.match(await readFile(output, "utf8"), /^status=issues\n/)
 })
 
 test("Action reports unsupported page and sidecar file types", {
@@ -109,7 +109,7 @@ test("Action reports unsupported page and sidecar file types", {
   assert.equal(report.status, "issues")
   assert.ok(report.issues.some(issue => issue.code === "unsupported_file_type" && issue.path === "page.md"))
   assert.ok(report.issues.some(issue => issue.code === "unsupported_file_type" && issue.path === ".claims/page.json"))
-  assert.equal(await readFile(output, "utf8"), "status=issues\n")
+  assert.match(await readFile(output, "utf8"), /^status=issues\n/)
   assert.equal((await lstat(page)).isFIFO(), true)
   assert.equal((await lstat(sidecar)).isFIFO(), true)
 })
@@ -147,7 +147,7 @@ test("a named-pipe sidecar is rejected without blocking the Action or CLI", {
   }
   assert.equal((await lstat(sidecar)).isFIFO(), true)
   assert.equal(await readFile(page, "utf8"), "# Page\n")
-  assert.equal(await readFile(output, "utf8"), "status=issues\n")
+  assert.match(await readFile(output, "utf8"), /^status=issues\n/)
 })
 
 test("Action refuses output inside checkout including symlink aliases", async t => {
@@ -201,6 +201,6 @@ test("Action scopes empty results to visible factual pages and rejects an outsid
   const outside = run("..")
   assert.equal(outside.status, 1)
   assert.match(outside.stderr, /root must be inside/i)
-  assert.equal(await readFile(output, "utf8"), "status=empty\nstatus=error\n")
+  assert.deepEqual((await readFile(output, "utf8")).match(/^status=.*$/gm), ["status=empty", "status=error"])
   assert.equal(await readFile(join(workspace, "openwiki", ".hidden", "unseen.md"), "utf8"), "# Unseen\n")
 })

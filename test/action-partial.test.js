@@ -80,6 +80,6 @@ test("Action reports only materialized pages in a shallow partial sparse checkou
   assert.equal(report.status, "issues")
   assert.ok(report.issues.some(issue => issue.page === "/openwiki/excluded.md" && issue.code === "page_check_error"))
   assert.deepEqual(await snapshot(full), fullBefore)
-  assert.equal(await readFile(output, "utf8"), "status=ok\nstatus=issues\n")
+  assert.deepEqual((await readFile(output, "utf8")).match(/^status=.*$/gm), ["status=ok", "status=issues"])
   t.diagnostic("A passing sparse result covers materialized files only; the same commit contains an excluded invalid sidecar.")
 })

@@ -34,7 +34,7 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", { ti
   assert.ok(packedFiles.includes("node_modules/yaml/LICENSE"))
   assert.ok(packedFiles.includes("node_modules/yaml/package.json"))
   assert.deepEqual(packedFiles.filter(path => !path.startsWith("node_modules/yaml/")), [
-    "LICENSE", "README.md", "action.yml", "action/check.mjs", "bin/opensmallwiki.js",
+    "LICENSE", "README.md", "action.yml", "action/check.mjs", "action/report.mjs", "bin/opensmallwiki.js",
     "package.json", "src/changes.js", "src/check-wiki.js", "src/claims.js", "src/init.js", "src/json.js", "src/metadata.js",
     "src/vendor/openwiki/LICENSE", "src/vendor/openwiki/NOTICE", "src/vendor/openwiki/errors.js",
     "src/vendor/openwiki/ignore.js", "src/vendor/openwiki/resolver.js", "src/vendor/openwiki/resource.js",
@@ -93,5 +93,5 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", { ti
   const stale = run(process.execPath, [action], undefined, actionEnv)
   assert.equal(stale.status, 1)
   assert.ok(JSON.parse(stale.stdout).issues.some(issue => issue.code === "evidence_changed"))
-  assert.equal(await readFile(output, "utf8"), "status=ok\nstatus=issues\n")
+  assert.deepEqual((await readFile(output, "utf8")).match(/^status=.*$/gm), ["status=ok", "status=issues"])
 })

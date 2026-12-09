@@ -163,11 +163,35 @@ into `target`, a workflow can use:
 ```
 
 The root must resolve within `GITHUB_WORKSPACE`. The Action prints a JSON
-report and exposes `status`: `ok`, `empty`, `issues`, or `error`. It fails the
-step for `issues` or an error. GitHub's output file must be an existing regular
-file outside the workspace.
-The Action also rejects output files with multiple hard links to avoid writing
-through an alias to a checkout file.
+report and writes a job summary. Inputs:
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `root` | `.` | Repository root within the workspace |
+| `fail-on` | `warning` | Fail on `warning` or higher, `error` only, or `none` for findings |
+| `comment` | `false` | Post or update a pull request comment |
+| `comment-on` | `issues` | `issues` creates comments for findings/errors only; `always` also creates them for clean or empty reports. Both update an existing comment. |
+| `github-token` | `${{ github.token }}` | Token for comments |
+
+Changed page/evidence, unresolved evidence and orphan sidecars are warnings.
+Missing sidecars, invalid data, unsupported evidence formats, skipped symlinks,
+unsupported file types and unrecognized findings are errors. The default
+`warning` preserves the previous behavior: any finding fails the step. A check
+execution error always fails, even with `fail-on: none`. Comment failures do
+not change the check outcome.
+
+Outputs are `status` (`ok`, `empty`, `issues`, `error`), `pages-checked`,
+`error-count`, `warning-count`, and `comment-status` (`posted`, `updated`,
+`skipped`, `failed`). Status describes findings independently of `fail-on`.
+Comments require a pull request and `permissions: pull-requests: write`.
+Fork PRs normally have a read-only token; if delivery fails, the job summary
+remains available. Do not use `pull_request_target` to execute untrusted PR
+code. Comment text is limited to 50 findings and a bounded size; the full
+report remains in the workflow log. Concurrent runs for the same PR and root
+can race when creating or updating comments.
+
+GitHub output and summary files, if set, must be existing regular files
+outside the workspace with no hard links.
 
 The check covers **materialized, non-hidden files only**: factual Markdown pages
 under `openwiki/`, their sidecars and supported repository evidence. It reports

@@ -5,10 +5,34 @@ inputs:
     description: Repository root relative to the GitHub workspace
     required: false
     default: "."
+  fail-on:
+    description: "Minimum finding severity to fail: warning, error, or none"
+    default: warning
+  comment:
+    description: Post or update a pull request comment
+    default: "false"
+  comment-on:
+    description: "Create comments for issues or always"
+    default: issues
+  github-token:
+    description: Token used to post pull request comments
+    default: ${{ github.token }}
 outputs:
   status:
     description: ok, empty, issues, or error for files present in the checkout
     value: ${{ steps.check.outputs.status }}
+  pages-checked:
+    description: Number of materialized pages checked
+    value: ${{ steps.check.outputs.pages-checked }}
+  error-count:
+    description: Number of error findings
+    value: ${{ steps.check.outputs.error-count }}
+  warning-count:
+    description: Number of warning findings
+    value: ${{ steps.check.outputs.warning-count }}
+  comment-status:
+    description: "posted, updated, skipped, or failed"
+    value: ${{ steps.check.outputs.comment-status }}
 runs:
   using: composite
   steps:
@@ -16,4 +40,8 @@ runs:
       shell: bash
       env:
         INPUT_ROOT: ${{ inputs.root }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_COMMENT_ON: ${{ inputs.comment-on }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
       run: node "$GITHUB_ACTION_PATH/action/check.mjs"
