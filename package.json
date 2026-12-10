@@ -16,7 +16,7 @@
     "action.yml"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22.19"
   },
   "bin": {
     "opensmallwiki": "./bin/opensmallwiki.js"
@@ -28,15 +28,23 @@
     "yaml"
   ],
   "scripts": {
-    "test": "node --test",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.js && vitest run effect-tests",
     "check": "biome check .",
     "format": "biome format --write .",
     "knip": "knip"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
+    "@effect/language-service": "0.87.5",
+    "@effect/platform-node": "4.2.1",
+    "@effect/vitest": "4.2.1",
     "@types/node": "26.6.11",
+    "effect": "4.2.1",
+    "esbuild": "0.28.2",
     "knip": "6.54.0",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
   }
 }

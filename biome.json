@@ -4,7 +4,10 @@
     "includes": [
       "bin/**/*.js",
       "src/**/*.js",
+      "src/**/*.ts",
+      "effect-tests/**/*.ts",
       "!src/vendor",
+      "!src/generated",
       "action/**/*.mjs",
       "scripts/**/*.mjs",
       "test/**/*.js",

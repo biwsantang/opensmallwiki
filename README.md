@@ -10,7 +10,7 @@ every OpenWiki version or evidence format is not guaranteed.
 
 ## Requirements and workflow
 
-Node.js 20 or later is required. Run `npm ci --ignore-scripts` in a fresh source
+Node.js 22.19 or later is required. Run `npm ci --ignore-scripts` in a fresh source
 checkout before using update. From this checkout, run the CLI with
 `node /path/to/opensmallwiki/bin/opensmallwiki.js`; the commands below use the
 installed executable name `opensmallwiki`. To install a local checkout into a
@@ -151,7 +151,7 @@ filesystem changes.
 ## Read-only GitHub Action
 
 The composite Action in `action.yml` runs the checker without a model or Git
-fetch. The runner must already have Node 20 or later. For example, after
+fetch. The runner must already have Node 22.19 or later. For example, after
 checking out this Action into `path/to/opensmallwiki` and the target repository
 into `target`, a workflow can use:
 
@@ -211,10 +211,23 @@ establish hosted GitHub Actions behavior.
 
 For development, run `npm ci --ignore-scripts`, then `npm run check` for
 Biome formatting and lint, and `npm run knip` for unused files, exports and
-dependencies. `npm run format` formats authored JavaScript; vendored OpenWiki
-code and upstream fixtures are excluded. Knip 6 requires Node 20.19 or later
-for development; the CLI itself continues to support Node 20 and later.
-CI also checks workflow files with actionlint.
+dependencies, and `npm run typecheck` for strict TypeScript. `npm run format`
+formats authored JavaScript and TypeScript; vendored OpenWiki code, generated
+bundles and upstream fixtures are excluded. `npm run build` regenerates the
+Effect CLI argument parser (with compatibility checks for the existing syntax
+and diagnostics) and the other Effect modules. The generated entry points share
+runtime chunks; `src/generated/manifest.json` records their content hashes. A
+build refuses to overwrite a modified or unrecognized generated file and removes
+only obsolete files matching the previous manifest. The Effect and platform
+packages share the MIT license included beside the generated files; the build
+checks that any bundled dependency is covered by it. The metadata module uses
+the bundled `yaml` runtime dependency. CI also checks workflow files with
+actionlint.
+
+The small JavaScript entry points and adapters connect Node's process interfaces
+and the pinned OpenWiki resolver to the Effect TypeScript modules. They also
+load YAML-backed metadata only when updating a page, so the read-only Action can
+run directly from a checkout without installing dependencies.
 
 The round-trip fixture includes the complete OpenWiki v0.9.0 quickstart page,
 its Claims sidecar and referenced files from the pinned upstream commit. Three

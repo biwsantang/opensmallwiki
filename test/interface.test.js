@@ -80,6 +80,41 @@ test("CLI text and JSON interface, initialization and materialized checks", asyn
   assert.match(run(["show", "--page", "/openwiki/a.md"]).stderr, /^Error:/u)
 })
 
+test("CLI argument errors keep text and JSON streams and exit codes", () => {
+  const cli = resolve("bin/opensmallwiki.js")
+  const cases = [
+    { args: ["show"], message: "Missing --page" },
+    {
+      args: ["check", "--all", "--page", "/openwiki/a.md"],
+      message: "Specify exactly one of --page or --all",
+    },
+    {
+      args: ["changes", "--since", "--json"],
+      message: "Expected a value for --since",
+      json: true,
+    },
+    {
+      args: ["list", "--json", "--json"],
+      message: "Duplicate option --json",
+      json: true,
+    },
+    { args: ["init", "--all"], message: "Usage: init [path] [--json]" },
+  ]
+  for (const { args, message, json } of cases) {
+    const result = spawnSync(process.execPath, [cli, ...args], {
+      encoding: "utf8",
+    })
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, "")
+    if (json)
+      assert.deepEqual(JSON.parse(result.stderr), {
+        error: message,
+        code: "error",
+      })
+    else assert.equal(result.stderr, `Error: ${message}\n`)
+  }
+})
+
 test("init refuses symlink wiki and preserves preexisting files", async (t) => {
   const root = await mkdtemp(
     join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-init-"),

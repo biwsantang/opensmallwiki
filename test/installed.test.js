@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
@@ -56,6 +57,9 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", {
   assert.equal(packed.length, 1)
   assert.equal(basename(packed[0].filename), packed[0].filename)
   const packedFiles = packed[0].files.map((file) => file.path).sort()
+  const generated = JSON.parse(
+    await readFile(resolve("src/generated/manifest.json"), "utf8"),
+  )
   assert.ok(packedFiles.includes("node_modules/yaml/LICENSE"))
   assert.ok(packedFiles.includes("node_modules/yaml/package.json"))
   assert.deepEqual(
@@ -69,6 +73,20 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", {
       "bin/opensmallwiki.js",
       "package.json",
       "src/changes.js",
+      "src/effect/action.ts",
+      "src/effect/changes.ts",
+      "src/effect/cli.ts",
+      "src/effect/evidence.ts",
+      "src/effect/init.ts",
+      "src/effect/json.ts",
+      "src/effect/metadata.ts",
+      "src/effect/report.ts",
+      "src/effect/save.ts",
+      "src/effect/sidecar.ts",
+      "src/effect/wiki.ts",
+      "src/generated/LICENSE.effect",
+      "src/generated/manifest.json",
+      ...Object.keys(generated.files).map((name) => `src/generated/${name}`),
       "src/check-wiki.js",
       "src/claims.js",
       "src/init.js",
@@ -92,6 +110,32 @@ test("offline installed CLI and packaged Action work on a disposable Wiki", {
     install,
     join(root, packed[0].filename),
   ])
+  assert.deepEqual(
+    JSON.parse(
+      await readFile(
+        join(
+          install,
+          "node_modules",
+          "opensmallwiki",
+          "src",
+          "generated",
+          "manifest.json",
+        ),
+        "utf8",
+      ),
+    ),
+    generated,
+  )
+  for (const [name, expected] of Object.entries(generated.files)) {
+    const actual = await readFile(
+      join(install, "node_modules", "opensmallwiki", "src", "generated", name),
+    )
+    assert.equal(
+      createHash("sha256").update(actual).digest("hex"),
+      expected,
+      name,
+    )
+  }
   const cli = join(install, "node_modules", ".bin", "opensmallwiki")
   const action = join(
     install,

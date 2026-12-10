@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
+  cp,
   link,
   lstat,
   mkdtemp,
@@ -41,6 +42,46 @@ async function snapshot(root, relative = "") {
     entries.push(...(await snapshot(root, join(relative, name))))
   return entries
 }
+
+test("Action runs from a standalone checkout without installed dependencies", async (t) => {
+  const root = await mkdtemp(
+    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "action-standalone-"),
+  )
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const action = join(root, "action-checkout")
+  const workspace = join(root, "workspace")
+  const output = join(root, "output")
+  await mkdir(action)
+  await cp(resolve("src"), join(action, "src"), { recursive: true })
+  await cp(resolve("action"), join(action, "action"), { recursive: true })
+  await cp(resolve("package.json"), join(action, "package.json"))
+  await mkdir(join(workspace, "openwiki"), { recursive: true })
+  await writeFile(join(workspace, "openwiki/a.md"), "# Page\n")
+  await writeFile(join(workspace, "source.js"), "source\n")
+  await writeFile(output, "")
+  await update(workspace, "/openwiki/a.md", {
+    claims: [{ statement: "A", evidence: [{ resource: "repo://source.js" }] }],
+  })
+  const env = {
+    ...process.env,
+    GITHUB_WORKSPACE: workspace,
+    INPUT_ROOT: ".",
+    GITHUB_OUTPUT: output,
+  }
+  delete env.NODE_PATH
+  const before = await snapshot(workspace)
+  const result = spawnSync(
+    process.execPath,
+    [join(action, "action/check.mjs")],
+    {
+      env,
+      encoding: "utf8",
+    },
+  )
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(JSON.parse(result.stdout).status, "ok")
+  assert.deepEqual(await snapshot(workspace), before)
+})
 
 test("read-only Action checks present pages, evidence and orphan sidecars", async (t) => {
   const root = await mkdtemp(
