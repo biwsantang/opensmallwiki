@@ -1,21 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "action/check.mjs",
-    "scripts/*.mjs",
-    "test/*.test.js",
-    "effect-tests/*.test.ts",
-    "src/effect/action.ts",
-    "src/effect/changes.ts",
-    "src/effect/cli.ts",
-    "src/effect/evidence.ts",
-    "src/effect/init.ts",
-    "src/effect/metadata.ts",
-    "src/effect/report.ts",
-    "src/effect/json.ts",
-    "src/effect/wiki.ts"
+    "tools/*.mjs",
+    "tests/**/*.test.js",
+    "src/**/*.test.ts",
+    "src/action/main.ts",
+    "src/cli/main.ts"
   ],
-  "project": ["bin/**/*.js", "src/**/*.js", "src/**/*.ts", "action/**/*.mjs", "scripts/**/*.mjs", "test/*.test.js", "effect-tests/*.test.ts"],
-  "ignore": ["src/generated/**"],
+  "ignoreDependencies": ["linteffect"],
+  "project": ["src/**/*.js", "src/**/*.ts", "tools/**/*.mjs", "tests/**/*.test.js"],
   "ignoreIssues": { "src/vendor/**": ["exports"] }
 }

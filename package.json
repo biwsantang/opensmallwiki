@@ -10,16 +10,17 @@
     "url": "https://github.com/biwsantang/opensmallwiki.git"
   },
   "files": [
-    "bin/",
     "src/",
-    "action/",
+    "!src/**/*.test.ts",
+    "dist/",
+    "docs/",
     "action.yml"
   ],
   "engines": {
     "node": ">=22.19"
   },
   "bin": {
-    "opensmallwiki": "./bin/opensmallwiki.js"
+    "opensmallwiki": "./dist/cli.js"
   },
   "dependencies": {
     "yaml": "2.9.0"
@@ -28,22 +29,25 @@
     "yaml"
   ],
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build": "node tools/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test test/*.test.js && vitest run effect-tests",
+    "effect:diagnostics": "effect-tsgo diagnostics --project tsconfig.json",
+    "test": "npm run build && node --test 'tests/**/*.test.js' && vitest run src",
     "check": "biome check .",
     "format": "biome format --write .",
     "knip": "knip"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.9",
     "@effect/language-service": "0.87.5",
     "@effect/platform-node": "4.2.1",
+    "@effect/tsgo": "0.76.2",
     "@effect/vitest": "4.2.1",
     "@types/node": "26.6.11",
     "effect": "4.2.1",
     "esbuild": "0.28.2",
     "knip": "6.54.0",
+    "linteffect": "0.1.3",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

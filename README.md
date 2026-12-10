@@ -8,11 +8,13 @@ This is an independent implementation, not a full OpenWiki lifecycle
 replacement. Its sidecar uses a similar version-1 shape, but compatibility with
 every OpenWiki version or evidence format is not guaranteed.
 
+For the code and distribution boundaries, see [Architecture](docs/architecture.md).
+
 ## Requirements and workflow
 
 Node.js 22.19 or later is required. Run `npm ci --ignore-scripts` in a fresh source
 checkout before using update. From this checkout, run the CLI with
-`node /path/to/opensmallwiki/bin/opensmallwiki.js`; the commands below use the
+`node /path/to/opensmallwiki/dist/cli.js`; the commands below use the
 installed executable name `opensmallwiki`. To install a local checkout into a
 directory you choose without publishing it:
 
@@ -206,28 +208,35 @@ The output-path checks are not atomic against concurrent filesystem changes.
 
 ## Tests
 
-Run `npm test` in this checkout. Tests use disposable fixtures; they do not
-establish hosted GitHub Actions behavior.
+Run `npm test` in this checkout. Node's test runner exercises the distributed
+CLI, Action and package through disposable fixtures; Vitest and `@effect/vitest`
+exercise the TypeScript internals. Two runners are a testing choice, not an
+Effect requirement. These tests do not establish hosted GitHub Actions behavior.
 
 For development, run `npm ci --ignore-scripts`, then `npm run check` for
-Biome formatting and lint, and `npm run knip` for unused files, exports and
-dependencies, and `npm run typecheck` for strict TypeScript. `npm run format`
+Biome formatting and lint, including selected `linteffect` rules, and
+`npm run knip` for unused files, exports and
+dependencies, and `npm run typecheck` for strict TypeScript.
+`npm run effect:diagnostics` runs the Effect language-service diagnostics
+through `@effect/tsgo` without patching TypeScript. Diagnostics include existing
+warnings; errors fail the command, while warnings are reported without failing
+CI. Use `npm run effect:diagnostics -- --strict` to fail on warnings too.
+`npm run format`
 formats authored JavaScript and TypeScript; vendored OpenWiki code, generated
 bundles and upstream fixtures are excluded. `npm run build` regenerates the
-Effect CLI argument parser (with compatibility checks for the existing syntax
-and diagnostics) and the other Effect modules. The generated entry points share
-runtime chunks; `src/generated/manifest.json` records their content hashes. A
+CLI and Action from the TypeScript entry points. The generated entry points share
+runtime chunks; `dist/manifest.json` records their content hashes. A
 build refuses to overwrite a modified or unrecognized generated file and removes
 only obsolete files matching the previous manifest. The Effect and platform
 packages share the MIT license included beside the generated files; the build
 checks that any bundled dependency is covered by it. The metadata module uses
 the bundled `yaml` runtime dependency. CI also checks workflow files with
-actionlint.
+actionlint. The selected Effect lint rules and their limitations are described
+in [Architecture](docs/architecture.md#effect-boundaries-and-lint).
 
-The small JavaScript entry points and adapters connect Node's process interfaces
-and the pinned OpenWiki resolver to the Effect TypeScript modules. They also
-load YAML-backed metadata only when updating a page, so the read-only Action can
-run directly from a checkout without installing dependencies.
+TypeScript entry points compose the shared operations and the pinned OpenWiki
+resolver. YAML-backed metadata is loaded only when updating a page, so the
+read-only Action can run directly from a checkout without installing dependencies.
 
 The round-trip fixture includes the complete OpenWiki v0.9.0 quickstart page,
 its Claims sidecar and referenced files from the pinned upstream commit. Three

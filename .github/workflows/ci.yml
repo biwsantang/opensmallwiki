@@ -20,12 +20,14 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
+      - name: Effect language-service diagnostics
+        run: npm run effect:diagnostics -- --format github-actions
       - run: npm run build
       - name: Verify checked-in bundle
         shell: bash
         run: |
-          git diff --exit-code -- src/generated/
-          untracked="$(git ls-files --others --exclude-standard -- src/generated/)"
+          git diff --exit-code -- dist/
+          untracked="$(git ls-files --others --exclude-standard -- dist/)"
           if [[ -n "$untracked" ]]; then
             printf 'Generated files not checked in:\n%s\n' "$untracked" >&2
             exit 1
@@ -65,7 +67,7 @@ jobs:
           printf '# Test page\n' > "$root/openwiki/page.md"
           printf 'source\n' > "$root/source.txt"
           printf '%s\n' '{"claims":[{"statement":"Test claim","evidence":[{"resource":"repo://source.txt"}]}]}' |
-            node bin/opensmallwiki.js update --root "$root" --page /openwiki/page.md
+            node dist/cli.js update --root "$root" --page /openwiki/page.md
       - name: Check valid Wiki with composite Action
         id: valid
         uses: ./

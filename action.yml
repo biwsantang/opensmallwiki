@@ -44,4 +44,4 @@ runs:
         INPUT_COMMENT: ${{ inputs.comment }}
         INPUT_COMMENT_ON: ${{ inputs.comment-on }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
-      run: node "$GITHUB_ACTION_PATH/action/check.mjs"
+      run: node "$GITHUB_ACTION_PATH/dist/action.js"

@@ -9,5 +9,5 @@
     "types": ["node"],
     "plugins": [{ "name": "@effect/language-service" }]
   },
-  "include": ["src/effect/**/*.ts", "effect-tests/**/*.ts"]
+  "include": ["src/**/*.ts"]
 }
