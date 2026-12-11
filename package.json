@@ -1,0 +1,68 @@
+{
+  "name": "opensmallwiki",
+  "version": "0.1.0",
+  "description": "Model-free per-page Wiki Claims CLI and read-only checker",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@11.20.0",
+  "workspaces": ["apps/*", "packages/*"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/biwsantang/opensmallwiki.git"
+  },
+  "files": [
+    "apps/action/src/",
+    "!apps/action/src/tests/",
+    "apps/cli/src/",
+    "!apps/cli/src/tests/",
+    "packages/core/src/",
+    "!packages/core/src/**/tests/",
+    "dist/",
+    "docs/",
+    "action.yml"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "bin": {
+    "opensmallwiki": "./dist/cli.js"
+  },
+  "scripts": {
+    "hooks:install": "bash tools/git-hooks.sh install",
+    "prepare": "effect-tsgo patch --oxlint",
+    "build": "node tools/build.mjs",
+    "build:dist": "npm run build",
+    "test:unit": "vitest run apps packages",
+    "test:distribution": "node --test 'tests/**/*.test.js'",
+    "verify": "turbo run build:dist check typecheck knip test:unit test:distribution",
+    "typecheck": "tsc --noEmit",
+    "effect:diagnostics": "effect-tsgo diagnostics --project tsconfig.json",
+    "test": "npm run build && npm run test:distribution && npm run test:unit",
+    "check": "npm run lint && npm run format:check",
+    "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.mjs apps packages tools tests",
+    "format:check": "oxfmt --check '{apps,packages}/**/src/**/*.{ts,js}' 'tools/*.mjs' 'tests/**/*.{ts,js}'",
+    "format": "oxfmt --write '{apps,packages}/**/src/**/*.{ts,js}' 'tools/*.mjs' 'tests/**/*.{ts,js}'",
+    "knip": "knip"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
+    "@effect/language-service": "0.87.5",
+    "@effect/platform-node": "4.2.1",
+    "@effect/tsgo": "0.76.2",
+    "@effect/vitest": "4.2.1",
+    "@opsydyn/oxlint-effect": "2.0.1",
+    "@types/node": "26.6.11",
+    "effect": "4.2.1",
+    "esbuild": "0.28.2",
+    "knip": "6.54.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "oxlint-plugin-arch": "0.13.11",
+    "oxlint-tsgolint": "7.0.2009",
+    "turbo": "2.11.14",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "yaml": "2.9.0"
+  }
+}

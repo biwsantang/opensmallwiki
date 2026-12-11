@@ -1,0 +1,10 @@
+{
+  "name": "@opensmallwiki/cli",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@opensmallwiki/core": "*",
+    "effect": "4.2.1"
+  }
+}
