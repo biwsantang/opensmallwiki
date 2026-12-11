@@ -5,25 +5,33 @@ Action. Both compose the same Wiki and Claims operations. Effect is used
 within the implementation; directories describe capabilities rather than
 the framework.
 
-- `src/cli/` and `src/action/` contain the entry points and interface logic.
-- `src/wiki/` owns initialization, materialized page discovery and Git changes.
-- `src/claims/` owns per-page operations, decisions, sidecars, metadata and
+- `apps/cli/src/` and `apps/action/src/` contain the entry points and interface logic.
+- `packages/core/src/wiki/` owns initialization, materialized page discovery and Git changes.
+- `packages/core/src/claims/` owns per-page operations, decisions, sidecars, metadata and
   coordinated saves.
-- `src/evidence/` resolves and checks evidence through the adapted OpenWiki
-  implementation in `src/vendor/openwiki/`. Its license and provenance are
+- `packages/core/src/evidence/` resolves and checks evidence through the adapted OpenWiki
+  implementation in `packages/core/src/vendor/openwiki/`. Its license and provenance are
   retained there.
-- `src/shared/` contains shared primitives. Focused tests live alongside their
+- `packages/core/src/shared/` contains shared primitives. Focused tests live alongside their
   implementations; `tests/` contains integration, executable and package tests.
 - `tools/` contains development and distribution tooling.
 
-The build takes `src/cli/main.ts` and `src/action/main.ts` as its two entry
+Both apps import declared `@opensmallwiki/core` subpaths. The architecture
+preset checks the workspace boundaries: core cannot import either app, apps
+cannot import each other, and app imports cannot bypass core's exports.
+
+The build takes `apps/cli/src/main.ts` and `apps/action/src/main.ts` as its two entry
 points and writes `dist/`, including shared chunks and a hash manifest. The
 distribution is intended to be committed: the Action runs directly from a
 checkout without installing dependencies. The CLI update module statically
 imports YAML-backed metadata. The read-only Action uses the Claims reader
 without importing that module. The CLI bundle includes YAML so CLI startup
 and updates work even without installed npm dependencies. See the README for
-build and verification commands.
+build and verification commands. The npm workspace packages contain sources;
+the private root `opensmallwiki` package owns the npm executable and the root
+`action.yml` owns the composite Action. Turbo runs the uncached root build once
+before distribution tests. Neither installed interface resolves the workspace
+packages at runtime.
 
 ## Effect boundaries and lint
 
@@ -53,10 +61,8 @@ architecture preset. The architecture preset detects the Effect dependency and
 enables its Effect rule group as well.
 `effect-tsgo oxlint` runs the Effect-enabled backend without patching installed
 dependencies, including after `npm ci --ignore-scripts`. Oxfmt checks formatting
-separately. A lint pass does not prove Effect correctness or architectural
-quality. The combined presets currently report errors, so the lint check is not
-yet passing. The separate Effect language-service diagnostics also report
-warnings.
+separately. The separate Effect language-service diagnostics can report
+warnings even when lint passes.
 
 The architecture preset asks code to import Effect subpaths instead of the
 `effect` root, while another preset disallows namespace imports. With the
@@ -82,9 +88,7 @@ guard checks an object's shape without reading every property: inspecting
 unexpected getters can change validation or failure behavior. Replacing those
 types with assertions merely to satisfy lint would not validate the input.
 Similarly, preserving an original host failure can require carrying an opaque
-cause until the public reporting boundary. These constraints do not make the
-remaining lint errors passing or excuse unsafe assertions elsewhere; they
-identify behavior that a fix must preserve.
+cause until the public reporting boundary.
 
 Direct Effect callers now receive tagged failures. The CLI dispatcher returns
 `CliCommandFailure` or `JsonParseFailure`; Claims readers and updates return
@@ -94,7 +98,7 @@ The lower-level Wiki operations keep their existing typed errors. CLI and
 Action reporting still use the underlying failures, including the CLI's
 distinct exit status for an uncertain save.
 
-`src/action/report.ts` uses the bundled `@actions/github` client for PR comments.
+`apps/action/src/report.ts` uses the bundled `@actions/github` client for PR comments.
 The toolkit reads the runner's event file at startup. Malformed event JSON
 fails startup even when PR comments are disabled. Effect Schema validates the
 login and each comment page before any write. Invalid responses fail comment delivery without

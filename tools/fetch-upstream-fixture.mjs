@@ -34,7 +34,7 @@ const sources = Object.fromEntries(
   await Promise.all(paths.map(async (path) => [path, await read(path)])),
 )
 const output = {
-  provenance: `OpenWiki v0.9.0, commit ${commit}, quickstart and complete referenced source files; MIT, see src/vendor/openwiki/LICENSE`,
+  provenance: `OpenWiki v0.9.0, commit ${commit}, quickstart and complete referenced source files; MIT, see packages/core/src/vendor/openwiki/LICENSE`,
   page,
   sidecar,
   sources,

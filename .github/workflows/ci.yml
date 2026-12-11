@@ -19,10 +19,9 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
-      - run: npm run typecheck
+      - run: npx --no-install turbo run build:dist check typecheck knip
       - name: Effect language-service diagnostics
         run: npm run effect:diagnostics -- --format github-actions
-      - run: npm run build
       - name: Verify checked-in bundle
         shell: bash
         run: |
@@ -32,8 +31,6 @@ jobs:
             printf 'Generated files not checked in:\n%s\n' "$untracked" >&2
             exit 1
           fi
-      - run: npm run check
-      - run: npm run knip
   workflows:
     runs-on: ubuntu-latest
     steps:

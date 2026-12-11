@@ -1,0 +1,23 @@
+{
+  "name": "@opensmallwiki/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./claims": "./src/claims/operations.ts",
+    "./claims/error": "./src/claims/error.ts",
+    "./claims/errors": "./src/claims/claims.errors.ts",
+    "./claims/save": "./src/claims/save.ts",
+    "./wiki": "./src/wiki/operations.ts",
+    "./wiki/errors": "./src/wiki/wiki.errors.ts",
+    "./json": "./src/shared/json.ts",
+    "./platform-error": "./src/shared/platform-error.ts",
+    "./property": "./src/shared/property.ts",
+    "./sha256": "./src/shared/sha256.ts",
+    "./utf8": "./src/shared/utf8.ts",
+    "./validation": "./src/shared/validation.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "yaml": "2.9.0"
+  }
+}

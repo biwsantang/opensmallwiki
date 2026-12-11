@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { OpenWikiIgnore } from "../../src/vendor/openwiki/ignore.js"
+import { OpenWikiIgnore } from "../../packages/core/src/vendor/openwiki/ignore.js"
 import { update } from "../support/cli.js"
 import { makeTestDirectory } from "../support/node-test-directory.js"
 

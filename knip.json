@@ -1,13 +1,18 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": [
-    "oxlint.config.mjs",
-    "tools/*.mjs",
-    "tests/**/*.test.js",
-    "src/**/*.test.ts",
-    "src/action/main.ts",
-    "src/cli/main.ts"
-  ],
-  "project": ["src/**/*.js", "src/**/*.ts", "tools/**/*.mjs", "tests/**/*.test.js"],
-  "ignoreIssues": { "src/vendor/**": ["exports"] }
+  "workspaces": {
+    ".": {
+      "entry": ["oxlint.config.mjs", "tools/*.mjs", "tests/**/*.test.js"],
+      "project": ["tools/**/*.mjs", "tests/**/*.{js,ts}"]
+    },
+    "apps/*": {
+      "entry": ["src/main.ts", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "packages/core": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.{js,ts}"],
+      "ignoreIssues": { "src/vendor/**": ["exports"] }
+    }
+  }
 }

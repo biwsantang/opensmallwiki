@@ -15,7 +15,7 @@ import { parseArgs } from "node:util"
 
 const root = realpathSync(dirname(import.meta.dirname))
 const config = "oxlint.config.mjs"
-const projectPaths = ["src", "tools", "tests"]
+const projectPaths = ["apps", "packages", "tools", "tests"]
 const sortRule = "perfectionist(sort-imports)"
 const sortConfigKey = "perfectionist/sort-imports"
 const predicateRule = "effecttsgo(prefer-effect-string)"
@@ -138,7 +138,7 @@ function projectLint(files) {
 
 function validateFile(file) {
   if (
-    !/^(src|tools|tests)\/(?:[A-Za-z0-9_-][\w.-]*\/)*[A-Za-z0-9_-][\w.-]*\.(?:[cm]?[jt]s|[jt]sx)$/.test(
+    !/^(apps|packages|tools|tests)\/(?:[A-Za-z0-9_-][\w.-]*\/)*[A-Za-z0-9_-][\w.-]*\.(?:[cm]?[jt]s|[jt]sx)$/.test(
       file,
     )
   ) {

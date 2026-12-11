@@ -14,5 +14,5 @@
       }
     ]
   },
-  "include": ["src/**/*.ts", "tests/support/**/*.ts"]
+  "include": ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts", "tests/support/**/*.ts"]
 }

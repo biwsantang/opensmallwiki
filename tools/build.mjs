@@ -23,7 +23,10 @@ const options = {
 const distributionDirectory = join(root, "dist")
 const distribution = await build({
   ...options,
-  entryPoints: { cli: "src/cli/main.ts", action: "src/action/main.ts" },
+  entryPoints: {
+    cli: "apps/cli/src/main.ts",
+    action: "apps/action/src/main.ts",
+  },
   outdir: distributionDirectory,
 })
 
@@ -32,10 +35,11 @@ const bundled = new Set()
 for (const output of Object.values(distribution.metafile.outputs)) {
   for (const input of Object.keys(output.inputs)) {
     const parts = input.split("/")
-    if (parts[0] !== "node_modules") {
+    const modules = parts.lastIndexOf("node_modules")
+    if (modules === -1) {
       continue
     }
-    const start = parts.lastIndexOf("node_modules") + 1
+    const start = modules + 1
     const end = start + (parts[start].startsWith("@") ? 2 : 1)
     bundled.add(parts.slice(0, end).join("/"))
   }

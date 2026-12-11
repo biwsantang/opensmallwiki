@@ -4,5 +4,5 @@
   "singleQuote": false,
   "tabWidth": 2,
   "printWidth": 80,
-  "ignorePatterns": ["src/vendor/**", "tests/fixtures/**", "dist/**"]
+  "ignorePatterns": ["packages/core/src/vendor/**", "tests/fixtures/**", "dist/**"]
 }

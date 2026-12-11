@@ -128,7 +128,7 @@ Earlier OpenSmallWiki releases hashed raw file bytes: existing evidence for file
 with invalid UTF-8 may report changed after this upgrade. Review and confirm it
 to refresh its version. Different invalid byte sequences can decode to the same
 replacement character and therefore have the same evidence hash.
-The adapted upstream resolver and its MIT notice are in `src/vendor/openwiki/`.
+The adapted upstream resolver and its MIT notice are in `packages/core/src/vendor/openwiki/`.
 Evidence resolution applies `.openwikiignore` rules and stricter local path
 checks; this is not a full OpenWiki lifecycle replacement. The ignore matcher
 does not restrict OpenCode's other tools.
@@ -238,10 +238,19 @@ architecture preset also detects the Effect dependency and enables its Effect
 rule group. Use
 `npm run knip` for unused files, exports and
 dependencies, and `npm run typecheck` for strict TypeScript. The TypeScript
-project includes `src/**/*.ts` and `tests/support/**/*.ts`; the lint command
-also checks `tools` and `tests`. A packaging test probes type-aware diagnostics
-for both source and `tests/support` files. `npm run check` does not replace
+project includes workspace source and `tests/support/**/*.ts`; the lint command
+also checks `tools` and `tests`. A packaging test probes workspace import
+boundaries and type-aware diagnostics for both source and `tests/support`
+files. `npm run check` does not replace
 `typecheck` or the test suite.
+`npm run verify` uses Turborepo to run these checks and the full suite. The
+distribution tests wait for one fresh, uncached root build. To inspect the
+workspace and task graph:
+
+```sh
+npm run verify -- --dry=json
+```
+
 `npm run effect:diagnostics` runs the Effect language-service diagnostics
 through `@effect/tsgo`. Diagnostics include existing
 warnings; errors fail the command, while warnings are reported without failing

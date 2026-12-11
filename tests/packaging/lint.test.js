@@ -12,9 +12,19 @@ test("Oxlint runs Effect and type-aware rules", async (t) => {
   await copyFile("package.json", join(root, "package.json"))
   await copyFile("tsconfig.json", join(root, "tsconfig.json"))
   await symlink(resolve("node_modules"), join(root, "node_modules"), "dir")
-  await mkdir(join(root, "src"))
-  const file = join(root, "src", "probe.ts")
-  const lint = (target = "src/probe.ts", patched = false) => {
+  await Promise.all(
+    ["apps/action", "apps/cli", "packages/core"].map(async (workspace) => {
+      await mkdir(join(root, workspace, "src"), { recursive: true })
+      await copyFile(
+        join(workspace, "package.json"),
+        join(root, workspace, "package.json"),
+      )
+    }),
+  )
+  const core = "packages/core/src"
+  const probe = `${core}/probe.ts`
+  const file = join(root, probe)
+  const lint = (target = probe, patched = false) => {
     const result = spawnSync(
       resolve(
         patched ? "node_modules/.bin/oxlint" : "node_modules/.bin/effect-tsgo",
@@ -45,7 +55,7 @@ test("Oxlint runs Effect and type-aware rules", async (t) => {
     const runners =
       process.env.OPENCODE_TEST_EFFECT_PATCH === "1" ? [false, true] : [false]
     for (const patched of runners) {
-      const result = lint("src/probe.ts", patched)
+      const result = lint(probe, patched)
       const found = result.diagnostics.some(
         (diagnostic) => diagnostic.code === "effecttsgo(floating-effect)",
       )
@@ -127,17 +137,17 @@ test("Oxlint runs Effect and type-aware rules", async (t) => {
   )
 
   // The named-import policy applies project-wide, including domain types.
-  await mkdir(join(root, "src", "evidence"))
-  await mkdir(join(root, "src", "types"))
+  await mkdir(join(root, core, "evidence"))
+  await mkdir(join(root, core, "types"))
   await writeFile(
-    join(root, "src", "types", "evidence.types.ts"),
+    join(root, core, "types", "evidence.types.ts"),
     "export type A = string\nexport type B = string\nexport type C = string\nexport type D = string\n",
   )
   await writeFile(
-    join(root, "src", "evidence", "evidence.ts"),
+    join(root, core, "evidence", "evidence.ts"),
     'import type { A, B, C, D } from "../types/evidence.types.js"\nimport * as Effect from "effect/Effect"\nexport const value: [A, B, C, D] = ["a", "b", "c", "d"]\nvoid Effect\n',
   )
-  const namespaceRules = lint("src/evidence/evidence.ts")
+  const namespaceRules = lint(`${core}/evidence/evidence.ts`)
   assert.equal(namespaceRules.status, 1, namespaceRules.stderr)
   const namespaceDiagnostics = namespaceRules.diagnostics.filter(
     (diagnostic) => diagnostic.code === "import(no-namespace)",
@@ -165,16 +175,16 @@ test("Oxlint runs Effect and type-aware rules", async (t) => {
   // Resolve the value's type through another module so the probe checks the
   // type-aware backend, rather than just the syntax of the linted file.
   await mkdir(join(root, "tests", "support"), { recursive: true })
-  const dependency = join(root, "src", "dependency.ts")
+  const dependency = join(root, core, "dependency.ts")
   await writeFile(
     file,
     'import { getValue } from "./dependency.js"\nconst text: string = getValue()\nvoid text\n',
   )
   await writeFile(
     join(root, "tests", "support", "probe.ts"),
-    'import { getValue } from "../../src/dependency.js"\nconst text: string = getValue()\nvoid text\n',
+    'import { getValue } from "../../packages/core/src/dependency.js"\nconst text: string = getValue()\nvoid text\n',
   )
-  const targets = ["src/probe.ts", "tests/support/probe.ts"]
+  const targets = [probe, "tests/support/probe.ts"]
   await writeFile(dependency, "export declare function getValue(): any\n")
   for (const target of targets) {
     const result = lint(target)
@@ -194,6 +204,37 @@ test("Oxlint runs Effect and type-aware rules", async (t) => {
         (diagnostic) => diagnostic.code === "typescript(no-unsafe-assignment)",
       ),
       `Unexpected type-aware diagnostic for ${target}`,
+    )
+  }
+
+  const boundaries = [
+    ["apps/cli/src", "@opensmallwiki/core/json", false],
+    ["apps/action/src", "@opensmallwiki/core/wiki", false],
+    ["apps/cli/src", "@opensmallwiki/core/src/shared/json", true],
+    ["apps/cli/src", "@opensmallwiki/core/claims/save/deep", true],
+    ["apps/cli/src", "../../../packages/core/src/shared/json.js", true],
+    ["apps/cli/src", "../../action/src/main.js", true],
+    ["apps/action/src", "@opensmallwiki/cli", true],
+    [core, "../../../apps/cli/src/main.js", true],
+    [core, "@opensmallwiki/action", true],
+  ].map(([folder, source, denied], index) => ({
+    target: `${folder}/boundary-${index}.ts`,
+    source,
+    denied,
+  }))
+  await Promise.all(
+    boundaries.map(({ target, source }) =>
+      writeFile(join(root, target), `import "${source}"\n`),
+    ),
+  )
+  for (const { target, denied } of boundaries) {
+    const result = lint(target)
+    assert.equal(
+      result.diagnostics.some(
+        (diagnostic) => diagnostic.code === "arch(boundaries-deny)",
+      ),
+      denied,
+      result.stdout,
     )
   }
 })
