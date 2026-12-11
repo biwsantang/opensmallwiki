@@ -55,26 +55,24 @@ for required arguments. It uses Effect's error channel for argument failures
 and does not run an Effect CLI command or start a Node services layer just to
 parse arguments.
 
-`oxlint.config.mjs` combines Oxlint's default correctness category, the
-Effect-recommended type-aware preset, Cloudflare's shared preset and the
-architecture preset. The architecture preset detects the Effect dependency and
-enables its Effect rule group as well.
+`oxlint.config.mjs` uses the architecture preset and its Effect recipe for the
+three workspaces. TypeScript adds checks for unsafe `any` propagation,
+narrowing assertions, and unhandled or misplaced promises. Test files reject
+focused tests. Core's package `exports` lists the public subpaths. App imports
+use those package subpaths. Node's export map does not restrict relative paths.
 `effect-tsgo oxlint` runs the Effect-enabled backend without patching installed
-dependencies, including after `npm ci --ignore-scripts`. Oxfmt checks formatting
-separately. The separate Effect language-service diagnostics can report
-warnings even when lint passes.
+dependencies, including after `npm ci --ignore-scripts`. The separate Effect
+language-service diagnostics can report warnings even when lint passes.
 
-The architecture preset asks code to import Effect subpaths instead of the
-`effect` root, while another preset disallows namespace imports. With the
-installed `@opsydyn/oxlint-effect` 2.0.1, changing `Effect.gen(...)` to a named
-`gen(...)` import also removes the `linteffect/no-try-catch-in-effect-logic`
-diagnostic for the same generator body. `tests/packaging/lint.test.js` checks
-the `Effect.gen` control and reports whether the named form is covered. The
-plugin's [documentation](https://github.com/opsydyn/oxlint-effect#editor-setup-and-missing-diagnostics)
-notes that its rules are syntax-only and an unrecognized import is not proof
-that code is safe. The project allows the root `effect` import in the
-architecture preset so `Effect.gen` remains available to these checks.
-Other architecture import restrictions remain enabled.
+Workspace code uses Effect subpaths such as `import * as Effect from
+'effect/Effect'`. This keeps `Effect.gen` recognizable to syntax-based rules;
+`tests/packaging/lint.test.js` checks that generator bodies still receive those
+diagnostics and that workspace imports respect the package boundaries.
+
+`npm run format` uses Oxfmt for JavaScript and build scripts and uses the active
+Arch layout rules for TypeScript. `oxlint.format.config.mjs` derives those
+layout rules from `oxlint.config.mjs`: Oxfmt's TypeScript output conflicts with
+some required Arch layouts. Run `npm run format:check` to check both scopes.
 
 The presets also disagree on type imports: `arch/types-namespace-import`
 requests a namespace for four types from one module, while

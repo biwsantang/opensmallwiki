@@ -231,16 +231,14 @@ to verify that plain `tsc` and `oxlint` also report an Effect diagnostic:
 OPENCODE_TEST_EFFECT_PATCH=1 node --test tests/packaging/lint.test.js
 ```
 
-Run `npm run check` for
-Oxfmt and type-aware Oxlint with Oxlint's default correctness rules, Effect's
-recommended rules, Cloudflare's shared config and the architecture preset. The
-architecture preset also detects the Effect dependency and enables its Effect
-rule group. Use
+Run `npm run check` for type-aware Oxlint with the Arch preset and its Effect
+recipe, plus formatting checks. `npm run format` applies Arch's layout rules to
+TypeScript and Oxfmt to JavaScript and build scripts. Use
 `npm run knip` for unused files, exports and
 dependencies, and `npm run typecheck` for strict TypeScript. The TypeScript
 project includes workspace source and `tests/support/**/*.ts`; the lint command
-also checks `tools` and `tests`. A packaging test probes workspace import
-boundaries and type-aware diagnostics for both source and `tests/support`
+also checks `tools` and `tests`. Packaging tests probe core's package exports
+and type-aware diagnostics for both source and `tests/support`
 files. `npm run check` does not replace
 `typecheck` or the test suite.
 `npm run verify` uses Turborepo to run these checks and the full suite. The

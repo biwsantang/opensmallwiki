@@ -2,12 +2,12 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { OpenWikiIgnore } from "./ignore.js";
 import {
   EvidenceResolutionError,
   EvidenceResourceError,
   EvidenceSecurityError,
 } from "./errors.js";
+import { OpenWikiIgnore } from "./ignore.js";
 import {
   formatRepositoryEvidenceResource,
   parseRepositoryEvidenceResource,

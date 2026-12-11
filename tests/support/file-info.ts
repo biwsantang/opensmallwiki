@@ -1,5 +1,5 @@
-import { ByteSize, Option } from "effect"
-import type { FileSystem } from "effect"
+import { ByteSize, Option } from 'effect';
+import type { FileSystem } from 'effect';
 
 export const fileInfo = (type: FileSystem.File.Type): FileSystem.File.Info => ({
   type,
@@ -16,4 +16,4 @@ export const fileInfo = (type: FileSystem.File.Type): FileSystem.File.Info => ({
   size: ByteSize.zero,
   blksize: Option.none(),
   blocks: Option.none(),
-})
+});

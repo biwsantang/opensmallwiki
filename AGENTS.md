@@ -10,5 +10,6 @@ guide doesn't cover, search through the source code in `node_modules/effect/src`
 
 ## Linting and formatting
 
-- After making code changes, run `npx oxlint --fix`, then run `npx oxfmt`.
-- Before finishing, run `npx oxlint --deny-warnings --format=agent`.
+- Run `npm run format` for TypeScript layout fixes and JavaScript formatting.
+- Before finishing, run `npm run lint -- --deny-warnings --format=agent`
+  and `npm run format:check`.

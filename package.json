@@ -41,12 +41,11 @@
     "test": "npm run build && npm run test:distribution && npm run test:unit",
     "check": "npm run lint && npm run format:check",
     "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.mjs apps packages tools tests",
-    "format:check": "oxfmt --check '{apps,packages}/**/src/**/*.{ts,js}' 'tools/*.mjs' 'tests/**/*.{ts,js}'",
-    "format": "oxfmt --write '{apps,packages}/**/src/**/*.{ts,js}' 'tools/*.mjs' 'tests/**/*.{ts,js}'",
+    "format:check": "oxfmt --check '{apps,packages}/**/src/**/*.js' 'tools/*.mjs' 'tests/**/*.js' && oxlint -c oxlint.format.config.mjs --deny-warnings apps packages tests",
+    "format": "oxfmt --write '{apps,packages}/**/src/**/*.js' 'tools/*.mjs' 'tests/**/*.js' && oxlint -c oxlint.format.config.mjs --fix apps packages tests",
     "knip": "knip"
   },
   "devDependencies": {
-    "@cloudflare/oxlint-config": "0.2.0",
     "@effect/language-service": "0.87.5",
     "@effect/platform-node": "4.2.1",
     "@effect/tsgo": "0.76.2",
