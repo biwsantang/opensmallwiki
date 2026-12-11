@@ -29,6 +29,7 @@
     "opensmallwiki": "./dist/cli.js"
   },
   "scripts": {
+    "hooks:install": "bash tools/git-hooks.sh install",
     "prepare": "effect-tsgo patch --oxlint",
     "build": "node tools/build.mjs",
     "build:dist": "npm run build",

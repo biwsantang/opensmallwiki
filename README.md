@@ -251,6 +251,26 @@ workspace and task graph:
 npm run verify -- --dry=json
 ```
 
+### Local Git hooks
+
+Install [Lefthook 2.3.2](https://github.com/evilmartians/lefthook/releases/tag/v2.3.2)
+and [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1)
+on `PATH`, then run `npm run hooks:install`. `npm ci` does not install Git hooks.
+If Git is configured to use a custom hooks directory, review that setup before
+installing.
+
+- **Pre-commit** checks formatting and strict type-aware lint for staged source
+  files and scans the staged diff for secrets with redacted output. It rejects
+  selected source files with unstaged changes so the tools read the staged
+  contents. It never formats or stages files for you.
+- **Pre-push** scans the commits for each outgoing ref (full reachable history
+  for a new ref, no scan for a deletion), then checks the current working tree
+  with `npm run verify` and Effect diagnostics. Fetch full history before
+  pushing from a shallow clone.
+
+CI independently scans pull request and push commit ranges with a
+checksum-verified Gitleaks binary and the built-in rules.
+
 `npm run effect:diagnostics` runs the Effect language-service diagnostics
 through `@effect/tsgo`. Diagnostics include existing
 warnings; errors fail the command, while warnings are reported without failing
