@@ -1,34 +1,62 @@
 import { Effect } from "effect"
+import { isString } from "effect/Predicate"
+import { Literals, TaggedError } from "effect/Schema"
+import { slice } from "effect/String"
+import { readProperty } from "./property.js"
 
-// JSON.parse alone silently accepts duplicate keys, including escaped names.
-function parseUniqueJson(text: string): unknown {
+export class JsonPropertyError extends TaggedError<
+  JsonPropertyError,
+  { readonly brand: unique symbol }
+>()("JsonPropertyError", {
+  message: Literals(["Invalid JSON property", "Duplicate JSON property"]),
+}) {}
+
+export function parseUniqueJson(text: string): unknown {
   const result: unknown = JSON.parse(text)
-  const stack: ({ key: boolean; names: Set<string> } | null)[] = []
+  const objectKeys: Array<Set<string>> = []
+  const keySeparator = /[ \t\r\n]*:/uy
+
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (ch === '"') {
-      const start = i++
-      for (; i < text.length; i++) {
-        if (text[i] === "\\") i++
-        else if (text[i] === '"') break
+    switch (text[i]) {
+      case '"': {
+        const start = i
+        while (++i < text.length && text[i] !== '"') {
+          i += text[i] === "\\" ? 1 : 0
+        }
+
+        const names = objectKeys.at(-1)
+        keySeparator.lastIndex = i + 1
+        if (names === undefined || !keySeparator.test(text)) {
+          break
+        }
+
+        const name: unknown = JSON.parse(slice(text, start, i + 1))
+        if (!isString(name)) {
+          throw JsonPropertyError.make({ message: "Invalid JSON property" })
+        }
+        if (names.has(name)) {
+          throw JsonPropertyError.make({ message: "Duplicate JSON property" })
+        }
+        names.add(name)
+        break
       }
-      const scope = stack.at(-1)
-      if (scope?.key) {
-        const name: string = JSON.parse(text.slice(start, i + 1))
-        if (scope.names.has(name)) throw new Error("Duplicate JSON property")
-        scope.names.add(name)
-        scope.key = false
-      }
-    } else if (ch === "{") stack.push({ key: true, names: new Set() })
-    else if (ch === "[") stack.push(null)
-    else if (ch === "}" || ch === "]") stack.pop()
-    else if (ch === ",") {
-      const scope = stack.at(-1)
-      if (scope) scope.key = true
+      case "{":
+        objectKeys.push(new Set())
+        break
+      case "}":
+        objectKeys.pop()
+        break
     }
   }
+
   return result
 }
 
 export const parseJsonEffect = (text: string) =>
-  Effect.try({ try: () => parseUniqueJson(text), catch: (error) => error })
+  Effect.try({
+    try: () => parseUniqueJson(text),
+    catch: (cause) => cause,
+  })
+
+export const parsePackageVersion = (text: string): unknown =>
+  readProperty({ source: JSON.parse(text), key: "version" })

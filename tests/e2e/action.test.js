@@ -1,52 +1,23 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { createHash } from "node:crypto"
 import {
   cp,
   link,
   lstat,
-  mkdtemp,
   mkdir,
   readFile,
-  readdir,
-  readlink,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { update } from "../support/cli.js"
-
-async function snapshot(root, relative = "") {
-  const path = join(root, relative),
-    info = await lstat(path),
-    mode = info.mode & 0o7777
-  if (info.isSymbolicLink())
-    return [[relative, "link", mode, await readlink(path)]]
-  if (info.isFile())
-    return [
-      [
-        relative,
-        "file",
-        mode,
-        createHash("sha256")
-          .update(await readFile(path))
-          .digest("hex"),
-      ],
-    ]
-  assert.ok(info.isDirectory(), `Unexpected fixture entry: ${relative}`)
-  const entries = [[relative, "directory", mode]]
-  for (const name of (await readdir(path)).sort())
-    entries.push(...(await snapshot(root, join(relative, name))))
-  return entries
-}
+import { snapshot } from "../support/snapshot-tree.js"
+import { makeTestDirectory } from "../support/temporary-directory.ts"
 
 test("Action runs from a standalone checkout without installed dependencies", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "action-standalone-"),
-  )
+  const root = await makeTestDirectory("action-standalone-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const action = join(root, "action-checkout")
   const workspace = join(root, "workspace")
@@ -81,12 +52,32 @@ test("Action runs from a standalone checkout without installed dependencies", as
   })
   assert.equal(result.stderr, "")
   assert.deepEqual(await snapshot(workspace), before)
+
+  // Updating needs YAML, but the standalone Action checkout does not bundle it.
+  // The original module-loading error should reach the CLI without any writes.
+  const updateResult = spawnSync(
+    process.execPath,
+    [
+      join(action, "dist/cli.js"),
+      "update",
+      "--root",
+      workspace,
+      "--page",
+      "/openwiki/a.md",
+      "--json",
+    ],
+    { env, encoding: "utf8", input: "{}" },
+  )
+  assert.equal(updateResult.status, 1)
+  assert.equal(updateResult.stdout, "")
+  const error = JSON.parse(updateResult.stderr)
+  assert.equal(error.code, "ERR_MODULE_NOT_FOUND")
+  assert.match(error.error, /Cannot find package 'yaml'/u)
+  assert.deepEqual(await snapshot(workspace), before)
 })
 
 test("read-only Action checks present pages, evidence and orphan sidecars", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "claims-action-"),
-  )
+  const root = await makeTestDirectory("claims-action-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(root, "output")
@@ -143,9 +134,7 @@ test("read-only Action checks present pages, evidence and orphan sidecars", asyn
 })
 
 test("Action reports malformed sidecars alongside other page issues", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "claims-action-invalid-"),
-  )
+  const root = await makeTestDirectory("claims-action-invalid-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(root, "output")
@@ -193,120 +182,124 @@ test("Action reports malformed sidecars alongside other page issues", async (t) 
   assert.match(await readFile(output, "utf8"), /^status=issues\n/)
 })
 
-test("Action reports unsupported page and sidecar file types", {
-  skip: process.platform === "win32" && "Named-pipe fixture requires mkfifo",
-}, async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "claims-action-special-"),
-  )
-  t.after(() => rm(root, { recursive: true, force: true }))
-  const workspace = join(root, "workspace"),
-    output = join(root, "output")
-  await mkdir(join(workspace, "openwiki/.claims"), { recursive: true })
-  await writeFile(output, "")
-  const page = join(workspace, "openwiki/page.md")
-  const sidecar = join(workspace, "openwiki/.claims/page.json")
-  for (const path of [page, sidecar]) {
-    const created = spawnSync("mkfifo", [path], { encoding: "utf8" })
+test(
+  "Action reports unsupported page and sidecar file types",
+  {
+    skip: process.platform === "win32" && "Named-pipe fixture requires mkfifo",
+  },
+  async (t) => {
+    const root = await makeTestDirectory("claims-action-special-")
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const workspace = join(root, "workspace"),
+      output = join(root, "output")
+    await mkdir(join(workspace, "openwiki/.claims"), { recursive: true })
+    await writeFile(output, "")
+    const page = join(workspace, "openwiki/page.md")
+    const sidecar = join(workspace, "openwiki/.claims/page.json")
+    await Promise.all(
+      [page, sidecar].map(async (path) => {
+        const created = spawnSync("mkfifo", [path], { encoding: "utf8" })
+        assert.ifError(created.error)
+        assert.equal(created.status, 0, created.stderr)
+        assert.equal((await lstat(path)).isFIFO(), true)
+      }),
+    )
+    const result = spawnSync(process.execPath, [resolve("dist/action.js")], {
+      env: {
+        ...process.env,
+        GITHUB_WORKSPACE: workspace,
+        INPUT_ROOT: ".",
+        GITHUB_OUTPUT: output,
+      },
+      encoding: "utf8",
+      timeout: 5000,
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status, 1, result.stderr)
+    const report = JSON.parse(result.stdout)
+    assert.equal(report.status, "issues")
+    assert.ok(
+      report.issues.some(
+        (issue) =>
+          issue.code === "unsupported_file_type" && issue.path === "page.md",
+      ),
+    )
+    assert.ok(
+      report.issues.some(
+        (issue) =>
+          issue.code === "unsupported_file_type" &&
+          issue.path === ".claims/page.json",
+      ),
+    )
+    assert.match(await readFile(output, "utf8"), /^status=issues\n/)
+    assert.equal((await lstat(page)).isFIFO(), true)
+    assert.equal((await lstat(sidecar)).isFIFO(), true)
+  },
+)
+
+test(
+  "a named-pipe sidecar is rejected without blocking the Action or CLI",
+  {
+    skip: process.platform === "win32" && "Named-pipe fixture requires mkfifo",
+  },
+  async (t) => {
+    const root = await makeTestDirectory("claims-sidecar-pipe-")
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const workspace = join(root, "workspace"),
+      output = join(root, "output")
+    const page = join(workspace, "openwiki/page.md"),
+      sidecar = join(workspace, "openwiki/.claims/page.json")
+    await mkdir(join(workspace, "openwiki/.claims"), { recursive: true })
+    await writeFile(page, "# Page\n")
+    await writeFile(output, "")
+    const created = spawnSync("mkfifo", [sidecar], { encoding: "utf8" })
     assert.ifError(created.error)
     assert.equal(created.status, 0, created.stderr)
-    assert.equal((await lstat(path)).isFIFO(), true)
-  }
-  const result = spawnSync(process.execPath, [resolve("dist/action.js")], {
-    env: {
-      ...process.env,
-      GITHUB_WORKSPACE: workspace,
-      INPUT_ROOT: ".",
-      GITHUB_OUTPUT: output,
-    },
-    encoding: "utf8",
-    timeout: 5000,
-  })
-  assert.ifError(result.error)
-  assert.equal(result.status, 1, result.stderr)
-  const report = JSON.parse(result.stdout)
-  assert.equal(report.status, "issues")
-  assert.ok(
-    report.issues.some(
-      (issue) =>
-        issue.code === "unsupported_file_type" && issue.path === "page.md",
-    ),
-  )
-  assert.ok(
-    report.issues.some(
-      (issue) =>
-        issue.code === "unsupported_file_type" &&
-        issue.path === ".claims/page.json",
-    ),
-  )
-  assert.match(await readFile(output, "utf8"), /^status=issues\n/)
-  assert.equal((await lstat(page)).isFIFO(), true)
-  assert.equal((await lstat(sidecar)).isFIFO(), true)
-})
-
-test("a named-pipe sidecar is rejected without blocking the Action or CLI", {
-  skip: process.platform === "win32" && "Named-pipe fixture requires mkfifo",
-}, async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "claims-sidecar-pipe-"),
-  )
-  t.after(() => rm(root, { recursive: true, force: true }))
-  const workspace = join(root, "workspace"),
-    output = join(root, "output")
-  const page = join(workspace, "openwiki/page.md"),
-    sidecar = join(workspace, "openwiki/.claims/page.json")
-  await mkdir(join(workspace, "openwiki/.claims"), { recursive: true })
-  await writeFile(page, "# Page\n")
-  await writeFile(output, "")
-  const created = spawnSync("mkfifo", [sidecar], { encoding: "utf8" })
-  assert.ifError(created.error)
-  assert.equal(created.status, 0, created.stderr)
-  const action = spawnSync(process.execPath, [resolve("dist/action.js")], {
-    env: {
-      ...process.env,
-      GITHUB_WORKSPACE: workspace,
-      INPUT_ROOT: ".",
-      GITHUB_OUTPUT: output,
-    },
-    encoding: "utf8",
-    timeout: 2000,
-  })
-  assert.ifError(action.error)
-  assert.equal(action.status, 1, action.stderr)
-  const report = JSON.parse(action.stdout)
-  assert.equal(report.status, "issues")
-  assert.ok(report.issues.some((issue) => issue.code === "page_check_error"))
-  for (const command of ["show", "check", "update"]) {
-    const result = spawnSync(
-      process.execPath,
-      [
-        resolve("dist/cli.js"),
-        command,
-        "--json",
-        "--root",
-        workspace,
-        "--page",
-        "/openwiki/page.md",
-      ],
-      {
-        input: "{}",
-        encoding: "utf8",
-        timeout: 2000,
+    const action = spawnSync(process.execPath, [resolve("dist/action.js")], {
+      env: {
+        ...process.env,
+        GITHUB_WORKSPACE: workspace,
+        INPUT_ROOT: ".",
+        GITHUB_OUTPUT: output,
       },
-    )
-    assert.ifError(result.error)
-    assert.equal(result.status, 1, `${command}: ${result.stderr}`)
-    assert.match(result.stderr, /sidecar.*regular file/i)
-  }
-  assert.equal((await lstat(sidecar)).isFIFO(), true)
-  assert.equal(await readFile(page, "utf8"), "# Page\n")
-  assert.match(await readFile(output, "utf8"), /^status=issues\n/)
-})
+      encoding: "utf8",
+      timeout: 2000,
+    })
+    assert.ifError(action.error)
+    assert.equal(action.status, 1, action.stderr)
+    const report = JSON.parse(action.stdout)
+    assert.equal(report.status, "issues")
+    assert.ok(report.issues.some((issue) => issue.code === "page_check_error"))
+    for (const command of ["show", "check", "update"]) {
+      const result = spawnSync(
+        process.execPath,
+        [
+          resolve("dist/cli.js"),
+          command,
+          "--json",
+          "--root",
+          workspace,
+          "--page",
+          "/openwiki/page.md",
+        ],
+        {
+          input: "{}",
+          encoding: "utf8",
+          timeout: 2000,
+        },
+      )
+      assert.ifError(result.error)
+      assert.equal(result.status, 1, `${command}: ${result.stderr}`)
+      assert.match(result.stderr, /sidecar.*regular file/i)
+    }
+    assert.equal((await lstat(sidecar)).isFIFO(), true)
+    assert.equal(await readFile(page, "utf8"), "# Page\n")
+    assert.match(await readFile(output, "utf8"), /^status=issues\n/)
+  },
+)
 
 test("Action refuses output inside checkout including symlink aliases", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "claims-output-"),
-  )
+  const root = await makeTestDirectory("claims-output-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(workspace, "output")
@@ -314,30 +307,37 @@ test("Action refuses output inside checkout including symlink aliases", async (t
   await writeFile(output, "original\n")
   await symlink(output, join(root, "output-link"))
   await symlink(workspace, join(root, "workspace-link"))
-  for (const path of [
-    output,
-    join(root, "output-link"),
-    join(root, "workspace-link", "output"),
-  ]) {
-    const result = spawnSync(process.execPath, [resolve("dist/action.js")], {
-      env: {
-        ...process.env,
-        GITHUB_WORKSPACE: workspace,
-        INPUT_ROOT: ".",
-        GITHUB_OUTPUT: path,
-      },
-      encoding: "utf8",
-    })
-    assert.equal(result.status, 1, result.stderr)
-    assert.match(result.stderr, /output.*outside.*workspace/i)
-    assert.equal(await readFile(output, "utf8"), "original\n")
-  }
+  const aliases = [
+    ["direct path", output],
+    ["output symlink", join(root, "output-link")],
+    ["workspace symlink", join(root, "workspace-link", "output")],
+  ]
+  await Promise.all(
+    aliases.map(([name, path]) =>
+      t.test(name, async () => {
+        const result = spawnSync(
+          process.execPath,
+          [resolve("dist/action.js")],
+          {
+            env: {
+              ...process.env,
+              GITHUB_WORKSPACE: workspace,
+              INPUT_ROOT: ".",
+              GITHUB_OUTPUT: path,
+            },
+            encoding: "utf8",
+          },
+        )
+        assert.equal(result.status, 1, result.stderr)
+        assert.match(result.stderr, /output.*outside.*workspace/i)
+        assert.equal(await readFile(output, "utf8"), "original\n")
+      }),
+    ),
+  )
 })
 
 test("Action refuses an outside output hard-linked to a checkout file", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "claims-output-hardlink-"),
-  )
+  const root = await makeTestDirectory("claims-output-hardlink-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     target = join(workspace, "output"),
@@ -360,9 +360,7 @@ test("Action refuses an outside output hard-linked to a checkout file", async (t
 })
 
 test("Action scopes empty results to visible factual pages and rejects an outside root", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "claims-scope-"),
-  )
+  const root = await makeTestDirectory("claims-scope-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(root, "output")

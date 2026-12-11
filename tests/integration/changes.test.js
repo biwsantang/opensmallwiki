@@ -1,8 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, rename, rm, writeFile } from "node:fs/promises"
+import { makeTestDirectory } from "../support/temporary-directory.ts"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -20,15 +20,15 @@ async function changes(root, baseline) {
     ],
     { encoding: "utf8" },
   )
-  if (result.status !== 0)
-    throw new Error(result.stderr || String(result.error))
+  if (result.status !== 0) {
+    const stderr = result.stderr ?? ""
+    throw new Error(stderr.length === 0 ? String(result.error) : stderr)
+  }
   return JSON.parse(result.stdout)
 }
 
 test("change report separates committed, staged, unstaged and untracked changes", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-changes-"),
-  )
+  const root = await makeTestDirectory("smallwiki-changes-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString().trim()
@@ -39,8 +39,8 @@ test("change report separates committed, staged, unstaged and untracked changes"
   git("add", "tracked")
   git("commit", "-m", "initial")
   const baseline = git("rev-parse", "HEAD")
-  await writeFile(join(root, "committed"), "committed\n")
-  git("add", "committed")
+  await writeFile(join(root, "committed with spaces"), "committed\n")
+  git("add", "committed with spaces")
   git("commit", "-m", "next")
   await writeFile(join(root, "tracked"), "staged\n")
   git("add", "tracked")
@@ -49,28 +49,18 @@ test("change report separates committed, staged, unstaged and untracked changes"
   await writeFile(join(root, "secret"), "secret\n")
   await writeFile(join(root, ".openwikiignore"), "secret\n")
   const result = await changes(root, baseline)
-  assert.ok(
-    result.changes.some(
-      (x) => x.scope === "committed" && x.path === "committed",
-    ),
-  )
-  assert.ok(
-    result.changes.some((x) => x.scope === "staged" && x.path === "tracked"),
-  )
-  assert.ok(
-    result.changes.some((x) => x.scope === "unstaged" && x.path === "tracked"),
-  )
-  assert.ok(
-    result.changes.some((x) => x.scope === "untracked" && x.path === "new"),
-  )
-  assert.ok(!result.changes.some((x) => x.path === "secret"))
+  assert.deepEqual(result.changes, [
+    { scope: "committed", status: "A", path: "committed with spaces" },
+    { scope: "staged", status: "M", path: "tracked" },
+    { scope: "unstaged", status: "M", path: "tracked" },
+    { scope: "untracked", status: "?", path: ".openwikiignore" },
+    { scope: "untracked", status: "?", path: "new" },
+  ])
   await assert.rejects(changes(root, "not-a-real-revision"))
 })
 
 test("change report handles renames, deletions and ignored rename endpoints", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-renames-"),
-  )
+  const root = await makeTestDirectory("smallwiki-renames-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString().trim()
@@ -80,25 +70,38 @@ test("change report handles renames, deletions and ignored rename endpoints", as
   await writeFile(join(root, "before"), "renamed content\n")
   await writeFile(join(root, "delete-me"), "deleted content\n")
   await writeFile(join(root, "hide-old"), "hidden origin content\n")
+  await writeFile(join(root, "visible-old"), "hidden destination content\n")
+  await writeFile(join(root, "hide-both-old"), "both hidden content\n")
   git("add", ".")
   git("commit", "-m", "initial")
   const baseline = git("rev-parse", "HEAD")
   await rename(join(root, "before"), join(root, "after"))
   await rename(join(root, "hide-old"), join(root, "visible"))
+  await rename(join(root, "visible-old"), join(root, "hide-new"))
+  await rename(join(root, "hide-both-old"), join(root, "hide-both-new"))
   await rm(join(root, "delete-me"))
-  await writeFile(join(root, ".openwikiignore"), "hide-old\n")
+  await writeFile(
+    join(root, ".openwikiignore"),
+    "hide-old\nhide-new\nhide-both-old\nhide-both-new\n",
+  )
   git("add", "-A")
 
   const result = await changes(root, baseline)
-  assert.ok(
-    result.changes.some(
-      (x) =>
-        x.scope === "staged" &&
-        x.status.startsWith("R") &&
-        x.from === "before" &&
-        x.path === "after",
-    ),
+  const visibleRename = result.changes.find(
+    (x) => x.scope === "staged" && x.from === "before",
   )
+  assert.deepEqual(visibleRename, {
+    scope: "staged",
+    status: "R100",
+    from: "before",
+    path: "after",
+  })
+  assert.deepEqual(Object.keys(visibleRename), [
+    "scope",
+    "status",
+    "from",
+    "path",
+  ])
   assert.ok(
     result.changes.some(
       (x) => x.scope === "staged" && x.status === "D" && x.path === "delete-me",
@@ -109,12 +112,20 @@ test("change report handles renames, deletions and ignored rename endpoints", as
   )
   assert.ok(hiddenOrigin?.status.startsWith("R"))
   assert.equal(Object.hasOwn(hiddenOrigin, "from"), false)
+  const hiddenDestination = result.changes.find(
+    (x) => x.scope === "staged" && x.from === "visible-old",
+  )
+  assert.ok(hiddenDestination?.status.startsWith("R"))
+  assert.equal(Object.hasOwn(hiddenDestination, "path"), false)
+  assert.ok(
+    !result.changes.some(
+      (x) => x.from === "hide-both-old" || x.path === "hide-both-new",
+    ),
+  )
 })
 
 test("CLI reports shallow history and refuses a missing baseline", async (t) => {
-  const parent = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-shallow-"),
-  )
+  const parent = await makeTestDirectory("smallwiki-shallow-")
   t.after(() => rm(parent, { recursive: true, force: true }))
   const source = join(parent, "source"),
     clone = join(parent, "clone")
@@ -152,9 +163,7 @@ test("CLI reports shallow history and refuses a missing baseline", async (t) => 
 })
 
 test("CLI preserves host errors from Git and ignore loading", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-git-errors-"),
-  )
+  const root = await makeTestDirectory("smallwiki-git-errors-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const args = [
     resolve("dist/cli.js"),

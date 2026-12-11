@@ -1,118 +1,120 @@
-import { join } from "node:path"
-import { Context, Effect, FileSystem } from "effect"
+import { Context, Effect, FileSystem, Match, Path } from "effect"
+import { flatMap, flatten, join, map } from "effect/Array"
+import { isTruthy } from "effect/Predicate"
+import { endsWith, localeCompare, replace, startsWith } from "effect/String"
+import { nullIfNotFound } from "../shared/platform-error.js"
+import { isStructuralPage } from "../shared/validation.js"
+import { WikiError } from "./wiki.errors.js"
+import type {
+  WikiIssue,
+  WikiPageListing,
+  WikiPageReader,
+} from "../types/wiki.types.js"
+import type { PlatformError } from "effect/PlatformError"
 
-type Issue = {
-  code: string
-  page?: string
-  path?: string
-  message?: string
-  claimId?: string
-  resource?: string
-}
-type PageResult = {
-  page: string
-  sidecar: "present" | "missing" | "invalid"
-  claims: number | null
-}
-type Walk = (
-  dir: string,
-  parts: string[],
-  claims?: boolean,
-) => Effect.Effect<void, unknown>
-
-export class WikiPages extends Context.Service<
-  WikiPages,
-  {
-    check(
-      root: string,
-      page: string,
-    ): Effect.Effect<{ issues: Issue[] }, unknown>
-    show(
-      root: string,
-      page: string,
-    ): Effect.Effect<
-      {
-        sidecar: { claims: unknown[] } | null
-      },
-      unknown
-    >
-  }
->()("opensmallwiki/WikiPages") {}
+export class WikiPages extends Context.Service<WikiPages, WikiPageReader>()(
+  "opensmallwiki/WikiPages",
+) {}
 
 const message = (error: unknown) =>
   error instanceof Error ? error.message : undefined
-const structural = (name: string) =>
-  ["index.md", "log.md", "instructions.md"].includes(name.toLowerCase())
 
-// Inspect only files present in this checkout. Never fetch missing Git objects.
 const discover = Effect.fn("discover")(function* (rootInput: string) {
   const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
   const root = yield* fs.realPath(rootInput)
-  const wiki = join(root, "openwiki")
-  const info = yield* fs.lstat(wiki)
-  if (info.type !== "Directory")
-    return yield* Effect.fail(
-      new Error("openwiki must be a directory, not a symlink"),
-    )
-  const pages: string[][] = []
-  const issues: Issue[] = []
-  const sidecars: string[][] = []
+  const wiki = paths.join(root, "openwiki")
+  yield* Effect.filterOrFail(
+    fs.lstat(wiki),
+    (info) => info.type === "Directory",
+    () =>
+      WikiError.make({
+        message: "openwiki must be a directory, not a symlink",
+      }),
+  )
 
-  const walk: Walk = Effect.fn("walkWiki")(function* (
-    dir: string,
-    parts: string[],
-    claims = false,
-  ) {
+  const pages: Array<string> = []
+  const issues: Array<WikiIssue> = []
+  const sidecars: Array<string> = []
+
+  const walk = Effect.fn("walkWiki")(function* ({
+    dir,
+    parts,
+    kind,
+  }: {
+    dir: string
+    parts: Array<string>
+    kind: "pages" | "sidecars"
+  }): Effect.fn.Return<void, PlatformError> {
     const entries = yield* fs.readDirectoryEntries(dir)
+    const sidecarsOnly = kind === "sidecars"
+    const extension = sidecarsOnly ? ".json" : ".md"
+    const found = sidecarsOnly ? sidecars : pages
+
     for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue
-      const next = [...parts, entry.name]
-      const path = join(dir, entry.name)
-      if (entry.type === "SymbolicLink") {
-        issues.push({ code: "symlink_skipped", path: next.join("/") })
-      } else if (entry.type === "Directory") {
-        yield* walk(path, next, claims)
-      } else if (
-        entry.type === "File" &&
-        entry.name.endsWith(claims ? ".json" : ".md")
-      ) {
-        if (claims) sidecars.push(next)
-        else if (!structural(entry.name)) pages.push(next)
-      } else if (
-        entry.type !== "File" &&
-        entry.name.endsWith(claims ? ".json" : ".md") &&
-        (claims || !structural(entry.name))
-      ) {
-        issues.push({
-          code: "unsupported_file_type",
-          path: [...(claims ? [".claims"] : []), ...next].join("/"),
-        })
+      if (startsWith(entry.name, ".")) {
+        continue
       }
+
+      const next = [...parts, entry.name]
+
+      yield* Match.value(entry.type).pipe(
+        Match.when("SymbolicLink", () => {
+          issues.push({ code: "symlink_skipped", path: join(next, "/") })
+          return Effect.void
+        }),
+        Match.when("Directory", () =>
+          walk({ dir: paths.join(dir, entry.name), parts: next, kind }),
+        ),
+        Match.orElse(() => {
+          if (
+            !endsWith(entry.name, extension) ||
+            (!sidecarsOnly && isStructuralPage(entry.name))
+          ) {
+            return Effect.void
+          }
+          if (entry.type === "File") {
+            found.push(join(next, "/"))
+          } else {
+            issues.push({
+              code: "unsupported_file_type",
+              path: join(sidecarsOnly ? [".claims", ...next] : next, "/"),
+            })
+          }
+          return Effect.void
+        }),
+      )
     }
   })
 
-  yield* walk(wiki, [])
-  const claimsPath = join(wiki, ".claims")
-  const claimsInfo = yield* fs.lstat(claimsPath).pipe(
-    Effect.map((value) => ({ found: true as const, value })),
-    Effect.catch((error) =>
-      error.reason._tag === "NotFound"
-        ? Effect.succeed({ found: false as const })
-        : Effect.fail(error),
-    ),
-  )
-  if (claimsInfo.found) {
-    if (claimsInfo.value.type !== "Directory")
-      issues.push({ code: "invalid_claims_directory" })
-    else yield* walk(claimsPath, [], true)
+  yield* walk({ dir: wiki, parts: [], kind: "pages" })
+  const claimsPath = paths.join(wiki, ".claims")
+
+  const claimsInfo = yield* nullIfNotFound(fs.lstat(claimsPath))
+  const hasClaimsDirectory = claimsInfo?.type === "Directory"
+  yield* hasClaimsDirectory
+    ? walk({ dir: claimsPath, parts: [], kind: "sidecars" })
+    : Effect.void
+
+  const pageNames = new Set(pages)
+  const orphanIssues = flatMap(sidecars, (sidecar) => {
+    const name = replace(sidecar, /\.json$/u, ".md")
+    return pageNames.has(name)
+      ? []
+      : [{ code: "orphan_sidecar", page: `/openwiki/${name}` }]
+  })
+
+  return {
+    root,
+    pages,
+    issues: [
+      ...issues,
+      ...(claimsInfo !== null && !hasClaimsDirectory
+        ? [{ code: "invalid_claims_directory" }]
+        : []),
+      ...orphanIssues,
+    ],
   }
-  const pageNames = new Set(pages.map((parts) => parts.join("/")))
-  for (const parts of sidecars) {
-    const name = parts.join("/").replace(/\.json$/u, ".md")
-    if (!pageNames.has(name))
-      issues.push({ code: "orphan_sidecar", page: `/openwiki/${name}` })
-  }
-  return { root, pages, issues }
 })
 
 export const listWikiEffect = Effect.fn("listWiki")(function* (
@@ -120,31 +122,39 @@ export const listWikiEffect = Effect.fn("listWiki")(function* (
 ) {
   const { root, pages, issues } = yield* discover(rootInput)
   const reader = yield* WikiPages
-  const results: PageResult[] = []
-  for (const parts of pages) {
-    const page = `/openwiki/${parts.join("/")}`
-    const result = yield* reader.show(root, page).pipe(
-      Effect.map((value) => ({ ok: true as const, value })),
-      Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
-    )
-    if (result.ok) {
-      const sidecar = result.value.sidecar
-      results.push({
-        page,
-        sidecar: sidecar ? "present" : "missing",
-        claims: sidecar?.claims.length ?? null,
+  const results = yield* Effect.forEach(
+    pages,
+    (name) => {
+      const page = `/openwiki/${name}`
+      return Effect.match(reader.show(root, page), {
+        onSuccess: ({ sidecar }) => ({
+          listing: {
+            page,
+            sidecar: isTruthy(sidecar) ? "present" : "missing",
+            claims: sidecar?.claims.length ?? null,
+          } satisfies WikiPageListing,
+          issues: [],
+        }),
+        onFailure: (error) => ({
+          listing: {
+            page,
+            sidecar: "invalid",
+            claims: null,
+          } satisfies WikiPageListing,
+          issues: [{ code: "page_read_error", page, message: message(error) }],
+        }),
       })
-    } else {
-      results.push({ page, sidecar: "invalid", claims: null })
-      issues.push({
-        code: "page_read_error",
-        page,
-        message: message(result.error),
-      })
-    }
+    },
+    { concurrency: 1 },
+  )
+  const listings = map(results, (result) => result.listing)
+  listings.sort((a, b) => localeCompare(a.page, b.page))
+
+  return {
+    scope: "materialized" as const,
+    pages: listings,
+    issues: [...issues, ...flatMap(results, (result) => result.issues)],
   }
-  results.sort((a, b) => a.page.localeCompare(b.page))
-  return { scope: "materialized" as const, pages: results, issues }
 })
 
 export const checkWikiEffect = Effect.fn("checkWiki")(function* (
@@ -152,29 +162,29 @@ export const checkWikiEffect = Effect.fn("checkWiki")(function* (
 ) {
   const { root, pages, issues } = yield* discover(rootInput)
   const reader = yield* WikiPages
-  for (const parts of pages) {
-    const page = `/openwiki/${parts.join("/")}`
-    const result = yield* reader.check(root, page).pipe(
-      Effect.map((value) => ({ ok: true as const, value })),
-      Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
-    )
-    if (result.ok) {
-      for (const issue of result.value.issues) issues.push({ page, ...issue })
-    } else {
-      issues.push({
-        code: "page_check_error",
-        page,
-        message: message(result.error),
+
+  const pageIssues = yield* Effect.forEach(
+    pages,
+    (name) => {
+      const page = `/openwiki/${name}`
+      return Effect.match(reader.check(root, page), {
+        onSuccess: (result) =>
+          Array.from(result.issues, (issue) => ({ page, ...issue })),
+        onFailure: (error) => [
+          { code: "page_check_error", page, message: message(error) },
+        ],
       })
-    }
-  }
+    },
+    { concurrency: 1 },
+  )
+  const allIssues = [...issues, ...flatten(pageIssues)]
+  const statusWithoutIssues = pages.length === 0 ? "empty" : "ok"
+  const status: "issues" | "empty" | "ok" =
+    allIssues.length > 0 ? "issues" : statusWithoutIssues
+
   return {
-    status: issues.length
-      ? ("issues" as const)
-      : pages.length
-        ? ("ok" as const)
-        : ("empty" as const),
+    status,
     pagesChecked: pages.length,
-    issues,
+    issues: allIssues,
   }
 })

@@ -29,25 +29,32 @@
     "yaml"
   ],
   "scripts": {
+    "prepare": "effect-tsgo patch --oxlint",
     "build": "node tools/build.mjs",
     "typecheck": "tsc --noEmit",
     "effect:diagnostics": "effect-tsgo diagnostics --project tsconfig.json",
     "test": "npm run build && node --test 'tests/**/*.test.js' && vitest run src",
-    "check": "biome check .",
-    "format": "biome format --write .",
+    "check": "npm run lint && npm run format:check",
+    "lint": "effect-tsgo oxlint --type-aware -c oxlint.config.mjs src tools tests",
+    "format:check": "oxfmt --check 'src/**/*.{ts,js}' 'tools/*.mjs' 'tests/**/*.{ts,js}'",
+    "format": "oxfmt --write 'src/**/*.{ts,js}' 'tools/*.mjs' 'tests/**/*.{ts,js}'",
     "knip": "knip"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@cloudflare/oxlint-config": "0.2.0",
     "@effect/language-service": "0.87.5",
     "@effect/platform-node": "4.2.1",
     "@effect/tsgo": "0.76.2",
     "@effect/vitest": "4.2.1",
+    "@opsydyn/oxlint-effect": "2.0.1",
     "@types/node": "26.6.11",
     "effect": "4.2.1",
     "esbuild": "0.28.2",
     "knip": "6.54.0",
-    "linteffect": "0.1.3",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "oxlint-plugin-arch": "0.13.11",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

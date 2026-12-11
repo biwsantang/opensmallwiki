@@ -2,22 +2,16 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { check, show, update } from "../support/cli.js"
+import { makeTestDirectory } from "../support/temporary-directory.ts"
+
+const version = (bytes) =>
+  `repo-file-v1:sha256:${createHash("sha256").update(bytes).digest("hex")}`
 
 async function fixture(t) {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "simple-claims-"),
-  )
+  const root = await makeTestDirectory("simple-claims-")
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, "openwiki"), { recursive: true })
   await mkdir(join(root, "src"), { recursive: true })
@@ -66,6 +60,11 @@ test("sparse decisions preserve unspecified Claims and authored Markdown body", 
   assert.deepEqual(
     (await check(root, page)).issues.map((issue) => issue.code),
     ["evidence_changed"],
+  )
+  await writeFile(join(root, "openwiki/a.md"), "# Edited again\n")
+  assert.deepEqual(
+    (await check(root, page)).issues.map((issue) => issue.code),
+    ["page_changed", "evidence_changed"],
   )
   const before = await readFile(join(root, "openwiki/.claims/a.json"))
   await assert.rejects(
@@ -222,44 +221,67 @@ test("invalid decisions and unsafe evidence do not change the sidecar", async (t
   ).sidecar.claims[0].id
   const path = join(root, "openwiki/.claims/a.json"),
     before = await readFile(path)
-  for (const decisions of [
-    { retractedClaimIds: ["missing"] },
-    {
-      claims: [
-        { id, statement: "A", evidence: [{ resource: "repo://../outside" }] },
-      ],
-    },
-    {
-      claims: [
-        {
-          id: "unknown",
-          statement: "Again",
-          evidence: [{ resource: "repo://src/a.js" }],
-        },
-      ],
-    },
-    {
-      retractedClaimIds: [id],
-      claims: [
-        { id, statement: "A", evidence: [{ resource: "repo://src/a.js" }] },
-      ],
-    },
-    { confirmedClaimIds: ["missing"] },
-    { confirmedClaimIds: [id, id] },
-    { confirmedClaimIds: [id], retractedClaimIds: [id] },
-    {
-      confirmedClaimIds: [id],
-      claims: [
-        { id, statement: "A", evidence: [{ resource: "repo://src/a.js" }] },
-      ],
-    },
-    { confirmedClaimIds: "invalid" },
-    { claims: [{ id, statement: "A", evidence: ["repo://src/a.js"] }] },
-    { add: [] },
-  ]) {
-    await assert.rejects(update(root, page, decisions))
-    assert.deepEqual(await readFile(path), before)
-  }
+  const cases = [
+    ["missing retracted claim", { retractedClaimIds: ["missing"] }],
+    [
+      "resource outside the repository",
+      {
+        claims: [
+          { id, statement: "A", evidence: [{ resource: "repo://../outside" }] },
+        ],
+      },
+    ],
+    [
+      "unknown claim ID",
+      {
+        claims: [
+          {
+            id: "unknown",
+            statement: "Again",
+            evidence: [{ resource: "repo://src/a.js" }],
+          },
+        ],
+      },
+    ],
+    [
+      "retracted claim also replaced",
+      {
+        retractedClaimIds: [id],
+        claims: [
+          { id, statement: "A", evidence: [{ resource: "repo://src/a.js" }] },
+        ],
+      },
+    ],
+    ["missing confirmed claim", { confirmedClaimIds: ["missing"] }],
+    ["duplicate confirmed claim", { confirmedClaimIds: [id, id] }],
+    [
+      "confirmed claim also retracted",
+      { confirmedClaimIds: [id], retractedClaimIds: [id] },
+    ],
+    [
+      "confirmed claim also replaced",
+      {
+        confirmedClaimIds: [id],
+        claims: [
+          { id, statement: "A", evidence: [{ resource: "repo://src/a.js" }] },
+        ],
+      },
+    ],
+    ["non-array confirmed claim IDs", { confirmedClaimIds: "invalid" }],
+    [
+      "bare evidence string",
+      { claims: [{ id, statement: "A", evidence: ["repo://src/a.js"] }] },
+    ],
+    ["unrecognized decision key", { add: [] }],
+  ]
+  await Promise.all(
+    cases.map(([name, decisions]) =>
+      t.test(name, async () => {
+        await assert.rejects(update(root, page, decisions))
+        assert.deepEqual(await readFile(path), before)
+      }),
+    ),
+  )
   await symlink("a.js", join(root, "src/link.js"))
   await assert.rejects(
     update(root, page, {
@@ -325,24 +347,29 @@ test("whole-file evidence supports dotfiles but not Git metadata or traversal", 
   assert.equal((await check(root, page)).status, "ok")
   const sidecar = join(root, "openwiki/.claims/a.json"),
     before = await readFile(sidecar)
-  for (const resource of [
+  const invalidResources = [
     "repo://.git/config",
     "repo://.GIT/config",
     "repo://src/.git/config",
     "repo://.github/../.git/config",
     "repo://src/./a.js",
     "repo://src//a.js",
-    "repo://src\\a.js",
+    String.raw`repo://src\a.js`,
     "repo://openwiki/a.md",
     "repo://OPENWIKI/a.md",
-  ]) {
-    await assert.rejects(
-      update(root, page, {
-        claims: [{ statement: "Invalid", evidence: [{ resource }] }],
+  ]
+  await Promise.all(
+    invalidResources.map((resource) =>
+      t.test(resource, async () => {
+        await assert.rejects(
+          update(root, page, {
+            claims: [{ statement: "Invalid", evidence: [{ resource }] }],
+          }),
+        )
+        assert.deepEqual(await readFile(sidecar), before)
       }),
-    )
-    assert.deepEqual(await readFile(sidecar), before)
-  }
+    ),
+  )
   await writeFile(
     join(root, ".github", "workflows", "ci.yml"),
     "name: Changed\n",
@@ -357,8 +384,6 @@ test("whole-file evidence hashes UTF-8 decoded text like OpenWiki", async (t) =>
   const root = await fixture(t),
     page = "/openwiki/a.md"
   const file = join(root, "src/a.js")
-  const version = (bytes) =>
-    `repo-file-v1:sha256:${createHash("sha256").update(bytes).digest("hex")}`
   const valid = Buffer.from("ภาษาไทย\n", "utf8")
   await writeFile(file, valid)
   let result = await update(root, page, {
@@ -426,7 +451,7 @@ test("ambiguous decisions and sidecars are rejected", async (t) => {
   const result = spawnSync(
     process.execPath,
     [cli, "update", "--json", "--root", root, "--page", page],
-    { input: '{"claims":[],"\\u0063laims":[]}', encoding: "utf8" },
+    { input: String.raw`{"claims":[],"\u0063laims":[]}`, encoding: "utf8" },
   )
   assert.equal(result.status, 1)
   assert.equal((await show(root, page)).sidecar, null)
@@ -443,6 +468,17 @@ test("ambiguous decisions and sidecars are rejected", async (t) => {
   await assert.rejects(check(root, page), /Duplicate JSON property/)
   await assert.rejects(update(root, page, {}), /Duplicate JSON property/)
   assert.equal(await readFile(path, "utf8"), ambiguous)
+  const invalidUtf8 = Buffer.from([0xff])
+  await writeFile(path, invalidUtf8)
+  await assert.rejects(
+    check(root, page),
+    /Cannot read sidecar: .*encoded data/u,
+  )
+  await assert.rejects(
+    update(root, page, {}),
+    /Cannot read sidecar: .*encoded data/u,
+  )
+  assert.deepEqual(await readFile(path), invalidUtf8)
 })
 
 test("temporary filename collision preserves the existing file and sidecar", async (t) => {

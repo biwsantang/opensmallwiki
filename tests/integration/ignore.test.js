@@ -1,11 +1,11 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { OpenWikiIgnore } from "../../src/vendor/openwiki/ignore.js"
 import { update } from "../support/cli.js"
+import { makeTestDirectory } from "../support/temporary-directory.ts"
 
 test("OpenWiki ignore rules use ordered, case-insensitive glob matching", () => {
   const ignore = OpenWikiIgnore.parse(
@@ -20,9 +20,7 @@ test("OpenWiki ignore rules use ordered, case-insensitive glob matching", () => 
 })
 
 test("ignored evidence is rejected and existing evidence becomes unresolved", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-ignore-"),
-  )
+  const root = await makeTestDirectory("smallwiki-ignore-")
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, "openwiki"))
   await writeFile(join(root, "openwiki/a.md"), "# A\n")

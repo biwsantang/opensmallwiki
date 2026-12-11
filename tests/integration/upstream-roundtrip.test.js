@@ -1,27 +1,27 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse } from "yaml"
 import { check, show, update } from "../support/cli.js"
+import { makeTestDirectory } from "../support/temporary-directory.ts"
 
 test("OpenWiki v0.9.0 quickstart page and complete Claims sidecar round trip", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "upstream-roundtrip-"),
-  )
+  const root = await makeTestDirectory("upstream-roundtrip-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const fixture = JSON.parse(
     await readFile(
       new URL("../fixtures/openwiki-v0.9.0-quickstart.json", import.meta.url),
     ),
   )
-  for (const [path, content] of Object.entries(fixture.sources)) {
-    const file = join(root, path)
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, content)
-  }
+  await Promise.all(
+    Object.entries(fixture.sources).map(async ([path, content]) => {
+      const file = join(root, path)
+      await mkdir(dirname(file), { recursive: true })
+      await writeFile(file, content)
+    }),
+  )
   await mkdir(join(root, "openwiki/.claims"), { recursive: true })
   const page = "/openwiki/quickstart.md",
     file = join(root, page.slice(1))
@@ -52,8 +52,9 @@ test("OpenWiki v0.9.0 quickstart page and complete Claims sidecar round trip", a
     fixture.sidecar.claims.map((claim) => claim.id),
   )
   for (let i = 0; i < fixture.sidecar.claims.length; i++) {
-    if (!affected.includes(fixture.sidecar.claims[i].id))
+    if (!affected.includes(fixture.sidecar.claims[i].id)) {
       assert.deepEqual(updated.sidecar.claims[i], fixture.sidecar.claims[i])
+    }
   }
   const markdown = await readFile(file, "utf8")
   assert.equal(

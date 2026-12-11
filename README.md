@@ -213,14 +213,58 @@ CLI, Action and package through disposable fixtures; Vitest and `@effect/vitest`
 exercise the TypeScript internals. Two runners are a testing choice, not an
 Effect requirement. These tests do not establish hosted GitHub Actions behavior.
 
-For development, run `npm ci --ignore-scripts`, then `npm run check` for
-Biome formatting and lint, including selected `linteffect` rules, and
+For development, run `npm ci`. Its `prepare` script patches the workspace
+TypeScript and Oxlint installations with the Effect language service. Configure
+your editor to use the workspace TypeScript version and restart its TypeScript
+server after installation. Effect diagnostics remain enabled in the editor, so
+an editor with Oxlint integration may report some diagnostics twice. Patched
+`tsc` reports Effect warnings without failing the typecheck; Effect errors still
+fail it.
+
+For environments that prohibit install scripts, `npm ci --ignore-scripts` is
+also supported: `npm run lint` uses the Effect runner without patching. Run
+`npm run prepare` later to enable the patched workspace tools.
+After patching, run the packaging lint test with `OPENCODE_TEST_EFFECT_PATCH=1`
+to verify that plain `tsc` and `oxlint` also report an Effect diagnostic:
+
+```sh
+OPENCODE_TEST_EFFECT_PATCH=1 node --test tests/packaging/lint.test.js
+```
+
+Run `npm run check` for
+Oxfmt and type-aware Oxlint with Oxlint's default correctness rules, Effect's
+recommended rules, Cloudflare's shared config and the architecture preset. The
+architecture preset also detects the Effect dependency and enables its Effect
+rule group. Use
 `npm run knip` for unused files, exports and
-dependencies, and `npm run typecheck` for strict TypeScript.
+dependencies, and `npm run typecheck` for strict TypeScript. The TypeScript
+project includes `src/**/*.ts` and `tests/support/**/*.ts`; the lint command
+also checks `tools` and `tests`. A packaging test probes type-aware diagnostics
+for both source and `tests/support` files. `npm run check` does not replace
+`typecheck` or the test suite.
 `npm run effect:diagnostics` runs the Effect language-service diagnostics
-through `@effect/tsgo` without patching TypeScript. Diagnostics include existing
+through `@effect/tsgo`. Diagnostics include existing
 warnings; errors fail the command, while warnings are reported without failing
 CI. Use `npm run effect:diagnostics -- --strict` to fail on warnings too.
+
+To review a lint remediation batch, capture the baseline before editing and
+compare it afterward with the same dependency versions and configuration:
+
+```sh
+node tools/oxlint-remediation.mjs collect > /path/to/baseline.json
+node tools/oxlint-remediation.mjs report --baseline /path/to/baseline.json
+node tools/oxlint-remediation.mjs verify --baseline /path/to/baseline.json
+```
+
+`verify` reports added and removed findings, counting duplicates and ignoring
+line shifts. For a full-project comparison, it also fails if fewer files are
+scanned or the rule count changes. Review any changes to the actual file and
+rule sets separately. Use `--clean` to fail on remaining findings as well.
+The `fix` command previews only allowlisted edits
+on explicitly selected files. Review the patch before applying its digest, and
+run formatting, typechecking, and the relevant tests afterward. See
+`node tools/oxlint-remediation.mjs --help` for the candidate manifest format.
+
 `npm run format`
 formats authored JavaScript and TypeScript; vendored OpenWiki code, generated
 bundles and upstream fixtures are excluded. `npm run build` regenerates the
@@ -231,7 +275,7 @@ only obsolete files matching the previous manifest. The Effect and platform
 packages share the MIT license included beside the generated files; the build
 checks that any bundled dependency is covered by it. The metadata module uses
 the bundled `yaml` runtime dependency. CI also checks workflow files with
-actionlint. The selected Effect lint rules and their limitations are described
+actionlint. The Effect lint rules and their limitations are described
 in [Architecture](docs/architecture.md#effect-boundaries-and-lint).
 
 TypeScript entry points compose the shared operations and the pinned OpenWiki

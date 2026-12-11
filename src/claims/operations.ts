@@ -1,70 +1,89 @@
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
-import { Effect } from "effect"
-import { EvidenceRepository } from "../evidence/evidence.js"
+import { Effect, Layer } from "effect"
+import { nodeFiles } from "../effect/node-files.js"
+import {
+  EvidenceRepository,
+  isEvidenceExternalError,
+} from "../evidence/evidence.js"
+import { originalPlatformError } from "../shared/platform-error.js"
+import { readProperty } from "../shared/property.js"
 import {
   formatRepositoryEvidenceResource,
   parseRepositoryEvidenceResource,
 } from "../vendor/openwiki/resource.js"
-import { originalPlatformError } from "../shared/platform-error.js"
 import {
   checkEffect,
   evidenceAdapter,
+  isPackageVersionError,
   showEffect,
   updateEffect,
 } from "./claims.js"
 import { ClaimsError } from "./error.js"
-import { originalSaveError } from "./save.js"
+import { isSaveFailure, liveSaveFiles } from "./save.js"
+import type { UpdateAdapter } from "../types/claims.types.js"
 
-// Wiki aggregation can compose Claims directly without starting a nested runtime.
+const updateServices = Layer.merge(liveSaveFiles, nodeFiles)
+
 export const claimsPageReader = {
   show: (root: string, page: string) =>
-    showEffect(root, page).pipe(
+    showEffect({ root, page }).pipe(
       Effect.provideService(EvidenceRepository, evidenceAdapter),
       Effect.mapError(originalPlatformError),
     ),
   check: (root: string, page: string) =>
-    checkEffect(root, page).pipe(
+    checkEffect({ root, page }).pipe(
       Effect.provideService(EvidenceRepository, evidenceAdapter),
       Effect.mapError(originalPlatformError),
     ),
 }
 
+const show = (root: string, page: string) =>
+  claimsPageReader.show(root, page).pipe(Effect.provide(nodeFiles))
+
+const check = (root: string, page: string) =>
+  claimsPageReader.check(root, page).pipe(Effect.provide(nodeFiles))
+
+const projectMetadata = Effect.fnUntraced(function* (
+  ...args: Parameters<UpdateAdapter["projectMetadata"]>
+) {
+  const { projectMetadataEffect, RepositoryResources } =
+    yield* Effect.tryPromise({
+      try: () => import("./metadata.js"),
+      catch: (cause) => cause,
+    })
+  return yield* Effect.provideService(
+    projectMetadataEffect(...args),
+    RepositoryResources,
+    {
+      parse: parseRepositoryEvidenceResource,
+      format: formatRepositoryEvidenceResource,
+    },
+  )
+})
+
 export function createClaimsOperations(packageJsonUrl: URL) {
-  const show = (root: string, page: string) =>
-    claimsPageReader.show(root, page).pipe(Effect.provide(NodeFileSystem.layer))
-  const check = (root: string, page: string) =>
-    claimsPageReader
-      .check(root, page)
-      .pipe(Effect.provide(NodeFileSystem.layer))
-  const update = (root: string, page: string, decisions: unknown) =>
-    updateEffect(root, page, decisions, {
-      packageJsonUrl,
-      projectMetadata: (...args) =>
-        // The read-only Action must not load the external YAML dependency.
-        Effect.tryPromise({
-          try: () => import("./metadata.js"),
-          catch: (error) => error,
-        }).pipe(
-          Effect.flatMap(({ projectMetadataEffect, RepositoryResources }) =>
-            projectMetadataEffect(...args).pipe(
-              Effect.provideService(RepositoryResources, {
-                parse: parseRepositoryEvidenceResource,
-                format: formatRepositoryEvidenceResource,
-              }),
-            ),
-          ),
-        ),
-      uncertain: (error) =>
-        new ClaimsError(
-          `Save outcome uncertain; inspect page and sidecar before retrying: ${(error as Error).message}`,
-          "uncertain",
-        ),
-    }).pipe(
-      Effect.provideService(EvidenceRepository, evidenceAdapter),
-      Effect.provide(NodeFileSystem.layer),
-      Effect.mapError((error) =>
-        originalPlatformError(originalSaveError(error)),
+  const adapter: UpdateAdapter = {
+    packageJsonUrl,
+    projectMetadata,
+    uncertain: (error) =>
+      new ClaimsError(
+        `Save outcome uncertain; inspect page and sidecar before retrying: ${readProperty({ source: error, key: "message" })}`,
+        "uncertain",
       ),
+  }
+
+  const update = (root: string, page: string, decisions: unknown) =>
+    updateEffect({ root, page, decisions, adapter }).pipe(
+      Effect.catchIf(isPackageVersionError, (error) =>
+        Effect.fail(error.cause),
+      ),
+      Effect.catchIf(isEvidenceExternalError, (error) =>
+        Effect.fail(error.cause),
+      ),
+      Effect.provideService(EvidenceRepository, evidenceAdapter),
+      Effect.provide(updateServices),
+      Effect.catchIf(isSaveFailure, (error) => Effect.fail(error.cause)),
+      Effect.mapError(originalPlatformError),
     )
+
   return { show, check, update }
 }

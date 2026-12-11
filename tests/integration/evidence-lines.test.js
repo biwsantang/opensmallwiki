@@ -1,15 +1,13 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { check, update } from "../support/cli.js"
+import { makeTestDirectory } from "../support/temporary-directory.ts"
 
 async function fixture(t) {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "evidence-lines-"),
-  )
+  const root = await makeTestDirectory("evidence-lines-")
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, "openwiki"))
   await writeFile(join(root, "openwiki/a.md"), "# A\n")

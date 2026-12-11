@@ -1,13 +1,11 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { tmpdir } from "node:os"
+import { makeTestDirectory } from "../support/temporary-directory.ts"
 test("fail-on controls findings, not execution errors", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "action-policy-"),
-  )
+  const root = await makeTestDirectory("action-policy-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(root, "output"),

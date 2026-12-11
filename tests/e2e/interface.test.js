@@ -1,21 +1,51 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { makeTestDirectory } from "../support/temporary-directory.ts"
 import { join, resolve } from "node:path"
 
-test("CLI text and JSON interface, initialization and materialized checks", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-interface-"),
+test("CLI preserves package version output for JSON values", async (t) => {
+  const root = await makeTestDirectory("smallwiki-version-")
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await cp(resolve("dist"), join(root, "dist"), { recursive: true })
+  const cases = [
+    { manifest: { type: "module", version: "1.2.3" }, expected: "1.2.3" },
+    { manifest: { type: "module", version: 42 }, expected: "42" },
+    { manifest: { type: "module", version: null }, expected: "null" },
+    {
+      manifest: { type: "module", version: ["a", "b"] },
+      expected: "[ 'a', 'b' ]",
+    },
+    {
+      manifest: { type: "module", version: { major: 1 } },
+      expected: "{ major: 1 }",
+    },
+    { manifest: { type: "module" }, expected: "undefined" },
+  ]
+  // The default sequential subtests share this copied distribution and manifest.
+  await Promise.all(
+    cases.map(({ manifest, expected }) =>
+      t.test(expected, async () => {
+        await writeFile(join(root, "package.json"), JSON.stringify(manifest))
+        const result = spawnSync(
+          process.execPath,
+          [join(root, "dist/cli.js"), "--version"],
+          {
+            encoding: "utf8",
+          },
+        )
+        assert.ifError(result.error)
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(result.stdout, `${expected}\n`)
+        assert.equal(result.stderr, "")
+      }),
+    ),
   )
+})
+
+test("CLI text and JSON interface, initialization and materialized checks", async (t) => {
+  const root = await makeTestDirectory("smallwiki-interface-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const cli = resolve("dist/cli.js")
   const run = (args, input) =>
@@ -91,15 +121,34 @@ Options:
     1,
   )
   assert.equal(run(["check", "--all", "--page", "/openwiki/a.md"]).status, 1)
+  const duplicateInput = '{"claims":[],"claims":[]}'
+  const invalidUpdate = run(
+    ["update", "--page", "/openwiki/a.md"],
+    duplicateInput,
+  )
+  assert.equal(invalidUpdate.status, 1)
+  assert.equal(invalidUpdate.stdout, "")
+  assert.equal(invalidUpdate.stderr, "Error: Duplicate JSON property\n")
+  const invalidJsonUpdate = run(
+    ["update", "--page", "/openwiki/a.md", "--json"],
+    duplicateInput,
+  )
+  assert.equal(invalidJsonUpdate.status, 1)
+  assert.equal(invalidJsonUpdate.stdout, "")
+  assert.deepEqual(JSON.parse(invalidJsonUpdate.stderr), {
+    error: "Duplicate JSON property",
+    code: "error",
+  })
   const input = JSON.stringify({
     claims: [
-      { statement: "A claim", evidence: [{ resource: "repo://source" }] },
+      { statement: "A claim %s", evidence: [{ resource: "repo://source" }] },
     ],
   })
   result = run(["update", "--page", "/openwiki/a.md"], input)
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /added: 1 \([0-9a-f-]+\)/u)
   assert.match(run(["show", "--page", "/openwiki/a.md"]).stdout, /A claim/u)
+  assert.match(run(["show", "--page", "/openwiki/a.md"]).stdout, /A claim %s/u)
   assert.equal(
     JSON.parse(run(["show", "--page", "/openwiki/a.md", "--json"]).stdout)
       .sidecar.claims.length,
@@ -146,19 +195,19 @@ test("CLI argument errors keep text and JSON streams and exit codes", () => {
     })
     assert.equal(result.status, 1)
     assert.equal(result.stdout, "")
-    if (json)
+    if (json) {
       assert.deepEqual(JSON.parse(result.stderr), {
         error: message,
         code: "error",
       })
-    else assert.equal(result.stderr, `Error: ${message}\n`)
+    } else {
+      assert.equal(result.stderr, `Error: ${message}\n`)
+    }
   }
 })
 
 test("init refuses symlink wiki and preserves preexisting files", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-init-"),
-  )
+  const root = await makeTestDirectory("smallwiki-init-")
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, "target"))
   await symlink(join(root, "target"), join(root, "openwiki"))
@@ -171,9 +220,7 @@ test("init refuses symlink wiki and preserves preexisting files", async (t) => {
 })
 
 test("init manages instruction blocks without changing other content", async (t) => {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-instructions-"),
-  )
+  const root = await makeTestDirectory("smallwiki-instructions-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const run = () =>
     spawnSync(process.execPath, [resolve("dist/cli.js"), "init", "--json"], {
@@ -212,12 +259,7 @@ test("init manages instruction blocks without changing other content", async (t)
 })
 
 test("init rejects malformed markers and instruction symlinks before writes", async (t) => {
-  const root = await mkdtemp(
-    join(
-      process.env.OPENCODE_TEST_TMP || tmpdir(),
-      "smallwiki-bad-instructions-",
-    ),
-  )
+  const root = await makeTestDirectory("smallwiki-bad-instructions-")
   t.after(() => rm(root, { recursive: true, force: true }))
   const run = () =>
     spawnSync(process.execPath, [resolve("dist/cli.js"), "init"], {

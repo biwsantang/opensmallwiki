@@ -1,166 +1,225 @@
+import { Effect, FileSystem, Match, Option, Path, Result } from "effect"
+import { filter, groupBy, map } from "effect/Array"
+import { isNotNull } from "effect/Predicate"
+import { endsWith, includes, indexOf, slice } from "effect/String"
 import { randomUUID } from "node:crypto"
-import { rename, unlink, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
-import { Effect, FileSystem, Option } from "effect"
+import { nullIfNotFound } from "../shared/platform-error.js"
+import { decodeUtf8 } from "../shared/utf8.js"
+import { replaceInstruction } from "./node-instructions.js"
+import { InitError } from "./wiki.errors.js"
 
-const start = "<!-- OPENWIKI:START -->"
-const end = "<!-- OPENWIKI:END -->"
-const legacyStart = "<!-- OPENSMALLWIKI:START -->"
-const legacyEnd = "<!-- OPENSMALLWIKI:END -->"
-const blocks = {
-  "AGENTS.md": `${start}\nWhen repository context is needed, consult the relevant pages under openwiki/ and verify important details against source. Start with openwiki/quickstart.md or openwiki/index.md when available.\n${end}`,
-  "CLAUDE.md": `${start}\n@AGENTS.md\n${end}`,
+const currentMarkers = {
+  start: "<!-- OPENWIKI:START -->",
+  end: "<!-- OPENWIKI:END -->",
 }
+const legacyMarkers = {
+  start: "<!-- OPENSMALLWIKI:START -->",
+  end: "<!-- OPENSMALLWIKI:END -->",
+}
+
+const blocks = {
+  "AGENTS.md": `${currentMarkers.start}\nWhen repository context is needed, consult the relevant pages under openwiki/ and verify important details against source. Start with openwiki/quickstart.md or openwiki/index.md when available.\n${currentMarkers.end}`,
+  "CLAUDE.md": `${currentMarkers.start}\n@AGENTS.md\n${currentMarkers.end}`,
+}
+
 type InstructionName = keyof typeof blocks
 
-const hasCode = (error: unknown, code: string): boolean =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  error.code === code
+function updateInstructionText({
+  content,
+  name,
+}: {
+  content: string
+  name: InstructionName
+}) {
+  function findBlock(markers: { start: string; end: string }) {
+    const begin = indexOf(content, markers.start)
+    const finish = indexOf(content, markers.end)
 
-const planInstruction = Effect.fn("planInstruction")(function* (
-  root: string,
-  name: InstructionName,
-  create: boolean,
-) {
-  const fs = yield* FileSystem.FileSystem
-  const path = join(root, name)
-  const info = yield* fs
-    .lstat(path)
-    .pipe(
-      Effect.catch((error) =>
-        error.reason._tag === "NotFound"
-          ? Effect.succeed(null)
-          : Effect.fail(error),
+    if (Option.isNone(begin) && Option.isNone(finish)) {
+      return Result.succeed(Option.none())
+    }
+    return Option.product(begin, finish).pipe(
+      Option.filter(
+        ([start, end]) =>
+          end >= start &&
+          !includes(content, markers.start, start + markers.start.length) &&
+          !includes(content, markers.end, end + markers.end.length),
+      ),
+      Result.fromOption(() =>
+        InitError.make({
+          message: `${name} has malformed or duplicate Wiki markers`,
+        }),
+      ),
+      Result.map(([start, end]) =>
+        Option.some({ begin: start, end: end + markers.end.length }),
       ),
     )
-  if (!info)
-    return create
-      ? { path, name, content: `${blocks[name]}\n`, created: true }
-      : null
-  if (
-    info.type !== "File" ||
-    Option.isNone(info.nlink) ||
-    info.nlink.value !== 1n
+  }
+
+  return Result.gen(function* () {
+    const current = yield* findBlock(currentMarkers)
+    const legacy = yield* Result.filterOrFail(
+      findBlock(legacyMarkers),
+      (block) => Option.isNone(current) || Option.isNone(block),
+      () =>
+        InitError.make({
+          message: `${name} has conflicting Wiki marker blocks`,
+        }),
+    )
+
+    return current.pipe(
+      Option.orElse(() => legacy),
+      Option.match({
+        onNone: () =>
+          `${content}${content.length > 0 && !endsWith(content, "\n") ? "\n" : ""}${blocks[name]}\n`,
+        onSome: ({ begin, end }) =>
+          `${slice(content, 0, begin)}${blocks[name]}${slice(content, end)}`,
+      }),
+    )
+  })
+}
+
+const planInstruction = Effect.fn("planInstruction")(function* ({
+  root,
+  name,
+  create,
+}: {
+  root: string
+  name: InstructionName
+  create: boolean
+}) {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const path = paths.join(root, name)
+
+  const info = yield* fs.lstat(path).pipe(
+    nullIfNotFound,
+    Effect.filterOrFail(
+      (entry) =>
+        entry === null ||
+        (entry.type === "File" && Option.contains(entry.nlink, 1n)),
+      () =>
+        InitError.make({
+          message: `${name} must be a regular file without hard links`,
+        }),
+    ),
   )
-    return yield* Effect.fail(
-      new Error(`${name} must be a regular file without hard links`),
-    )
+
+  if (info === null) {
+    return create
+      ? ({ _tag: "Create", path, name, content: `${blocks[name]}\n` } as const)
+      : null
+  }
+
   const bytes = yield* fs.readFile(path)
-  const old = yield* Effect.try({
-    try: () =>
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
-    catch: (error) => error,
+
+  const previous = yield* Effect.try({
+    try: () => decodeUtf8({ bytes, bom: "preserve" }),
+    catch: (cause) => cause,
   })
-  function findBlock(beginMarker: string, endMarker: string) {
-    const begin = old.indexOf(beginMarker),
-      finish = old.indexOf(endMarker)
-    if (
-      (begin === -1) !== (finish === -1) ||
-      (begin !== -1 &&
-        (finish < begin ||
-          old.indexOf(beginMarker, begin + beginMarker.length) !== -1 ||
-          old.indexOf(endMarker, finish + endMarker.length) !== -1))
-    )
-      throw new Error(`${name} has malformed or duplicate Wiki markers`)
-    return begin === -1 ? null : { begin, end: finish + endMarker.length }
-  }
-  // Marker errors are expected validation failures, not Effect defects.
-  const markers = yield* Effect.try({
-    try: () => ({
-      current: findBlock(start, end),
-      legacy: findBlock(legacyStart, legacyEnd),
-    }),
-    catch: (error) => error,
-  })
-  if (markers.current && markers.legacy)
-    return yield* Effect.fail(
-      new Error(`${name} has conflicting Wiki marker blocks`),
-    )
-  const block = markers.current ?? markers.legacy
-  const content = !block
-    ? `${old}${old && !old.endsWith("\n") ? "\n" : ""}${blocks[name]}\n`
-    : `${old.slice(0, block.begin)}${blocks[name]}${old.slice(block.end)}`
-  return {
-    path,
-    name,
-    content,
-    changed: content !== old,
-    mode: info.mode & 0o777,
-  }
+
+  const content = yield* Effect.fromResult(
+    updateInstructionText({ content: previous, name }),
+  )
+
+  const mode = info.mode & 0o777
+  return content === previous
+    ? ({ _tag: "Preserve", name } as const)
+    : ({ _tag: "Replace", path, name, content, mode } as const)
 })
 
 export const initEffect = Effect.fn("init")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem
-  const root = yield* fs.realPath(resolve(path))
-  const wiki = join(root, "openwiki")
-  // Validate both instruction files before making any changes.
-  const instructions = (yield* Effect.all(
+  const paths = yield* Path.Path
+  const root = yield* fs.realPath(paths.resolve(path))
+  const wiki = paths.join(root, "openwiki")
+
+  const planned = yield* Effect.all(
     [
-      planInstruction(root, "AGENTS.md", true),
-      planInstruction(root, "CLAUDE.md", false),
+      planInstruction({ root, name: "AGENTS.md", create: true }),
+      planInstruction({ root, name: "CLAUDE.md", create: false }),
     ],
     { concurrency: 2 },
-  )).filter((item) => item !== null)
-  yield* fs
-    .makeDirectory(wiki)
-    .pipe(
-      Effect.catch((error) =>
-        error.reason._tag === "AlreadyExists"
-          ? Effect.void
-          : Effect.fail(error),
-      ),
-    )
-  const info = yield* fs.lstat(wiki)
-  if (info.type !== "Directory")
-    return yield* Effect.fail(
-      new Error("openwiki must be a directory, not a symlink"),
-    )
-  const created: string[] = [],
-    preserved: string[] = [],
-    updated: string[] = []
-  for (const [name, content] of [
-    ["index.md", "# Wiki\n"],
-    ["INSTRUCTIONS.md", "# Wiki instructions\n"],
-  ]) {
-    const wasCreated = yield* fs
-      .writeFileString(join(wiki, name), content, {
-        flag: "wx",
-      })
-      .pipe(
-        Effect.as(true),
-        Effect.catch((error) =>
-          error.reason._tag === "AlreadyExists"
-            ? Effect.succeed(false)
-            : Effect.fail(error),
+  )
+  const instructions = filter(planned, isNotNull)
+
+  yield* fs.makeDirectory(wiki).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "AlreadyExists",
+      () => Effect.void,
+    ),
+  )
+  yield* Effect.filterOrFail(
+    fs.lstat(wiki),
+    (info) => info.type === "Directory",
+    () =>
+      InitError.make({
+        message: "openwiki must be a directory, not a symlink",
+      }),
+  )
+
+  const starters = yield* Effect.forEach(
+    [
+      { name: "index.md", content: "# Wiki\n" },
+      { name: "INSTRUCTIONS.md", content: "# Wiki instructions\n" },
+    ],
+    ({ name, content }) =>
+      fs.writeFileString(paths.join(wiki, name), content, { flag: "wx" }).pipe(
+        Effect.as({ name: `openwiki/${name}`, outcome: "created" } as const),
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () =>
+            Effect.succeed({
+              name: `openwiki/${name}`,
+              outcome: "preserved",
+            } as const),
         ),
-      )
-    ;(wasCreated ? created : preserved).push(`openwiki/${name}`)
-  }
-  for (const item of instructions) {
-    if (item.created) {
-      yield* fs.writeFileString(item.path, item.content, { flag: "wx" })
-      created.push(item.name)
-    } else if (!item.changed) preserved.push(item.name)
-    else {
-      const temp = join(root, `.opensmallwiki-${randomUUID()}.tmp`)
-      // Keep the original cleanup and failure propagation semantics.
-      yield* Effect.tryPromise({
-        try: async () => {
-          try {
-            await writeFile(temp, item.content, { flag: "wx", mode: item.mode })
-            await rename(temp, item.path)
-          } finally {
-            await unlink(temp).catch((error: unknown) => {
-              if (!hasCode(error, "ENOENT")) throw error
-            })
-          }
+      ),
+    { concurrency: 1 },
+  )
+
+  const managed = yield* Effect.forEach(
+    instructions,
+    Match.type<(typeof instructions)[number]>().pipe(
+      Match.tagsExhaustive({
+        Create: ({ path: instructionPath, content, name }) =>
+          fs
+            .writeFileString(instructionPath, content, { flag: "wx" })
+            .pipe(Effect.as({ name, outcome: "created" } as const)),
+        Preserve: ({ name }) =>
+          Effect.succeed({ name, outcome: "preserved" } as const),
+        Replace: ({ path: instructionPath, content, mode, name }) => {
+          const temporaryPath = paths.join(
+            root,
+            `.opensmallwiki-${randomUUID()}.tmp`,
+          )
+          return Effect.as(
+            Effect.tryPromise({
+              try: () =>
+                replaceInstruction({
+                  temporaryPath,
+                  targetPath: instructionPath,
+                  content,
+                  mode,
+                }),
+              catch: (cause) => cause,
+            }),
+            { name, outcome: "updated" } as const,
+          )
         },
-        catch: (error) => error,
-      })
-      updated.push(item.name)
-    }
+      }),
+    ),
+    { concurrency: 1 },
+  )
+
+  const outcomes = groupBy(
+    [...starters, ...managed],
+    (result) => result.outcome,
+  )
+  return {
+    root,
+    created: map(outcomes.created ?? [], ({ name }) => name),
+    preserved: map(outcomes.preserved ?? [], ({ name }) => name),
+    updated: map(outcomes.updated ?? [], ({ name }) => name),
   }
-  return { root, created, preserved, updated }
 })

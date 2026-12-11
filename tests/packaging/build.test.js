@@ -1,14 +1,12 @@
 import assert from "node:assert/strict"
-import { link, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { link, readFile, rm, writeFile } from "node:fs/promises"
+import { makeTestDirectory } from "../support/temporary-directory.ts"
 import { join } from "node:path"
 import test from "node:test"
 import { syncGenerated } from "../../tools/sync-generated.mjs"
 
 async function fixture(t) {
-  const root = await mkdtemp(
-    join(process.env.OPENCODE_TEST_TMP || tmpdir(), "smallwiki-build-"),
-  )
+  const root = await makeTestDirectory("smallwiki-build-")
   t.after(() => rm(root, { recursive: true, force: true }))
   return root
 }
@@ -48,27 +46,26 @@ test("generated output preflight refuses modified files and unmanaged collisions
   )
   const manifest = await readFile(join(root, "manifest.json"), "utf8")
   await writeFile(join(root, "b.js"), "user edit")
+  await writeFile(join(root, "new.js"), "unmanaged")
+  const updated = new Map([
+    ["a.js", Buffer.from("new")],
+    ["new.js", Buffer.from("x")],
+  ])
+
   await assert.rejects(
-    syncGenerated(root, new Map([["a.js", Buffer.from("new")]])),
-    /Generated file was modified/u,
+    syncGenerated(root, updated),
+    /Generated file was modified; preserve it before rebuilding: b\.js/u,
   )
   assert.equal(await readFile(join(root, "a.js"), "utf8"), "old")
   assert.equal(await readFile(join(root, "b.js"), "utf8"), "user edit")
   assert.equal(await readFile(join(root, "manifest.json"), "utf8"), manifest)
   await writeFile(join(root, "b.js"), "b")
-  await writeFile(join(root, "new.js"), "unmanaged")
-  await assert.rejects(
-    syncGenerated(
-      root,
-      new Map([
-        ["a.js", Buffer.from("new")],
-        ["new.js", Buffer.from("x")],
-      ]),
-    ),
-    /Unmanaged file would be overwritten/u,
-  )
+  await assert.rejects(syncGenerated(root, updated), {
+    message: "Unmanaged file would be overwritten: new.js",
+  })
   assert.equal(await readFile(join(root, "new.js"), "utf8"), "unmanaged")
   assert.equal(await readFile(join(root, "a.js"), "utf8"), "old")
+  assert.equal(await readFile(join(root, "manifest.json"), "utf8"), manifest)
 })
 
 test("generated output preflight rejects hard-linked files", async (t) => {

@@ -1,35 +1,50 @@
-import { Schema } from "effect"
+import { contains, every } from "effect/Array"
+import { isObject } from "effect/Predicate"
+import { keys } from "effect/Record"
+import {
+  is,
+  makeFilter,
+  ObjectKeyword,
+  refine,
+  String as StringSchema,
+} from "effect/Schema"
+import { toLowerCase, trim } from "effect/String"
 
-// Claim text is intentionally stricter than general OKF metadata text.
-export const claimText = Schema.is(
-  Schema.String.check(
-    Schema.makeFilter(
+const structuralPages = ["index.md", "log.md", "instructions.md"]
+
+const asciiControl = /(?=\p{ASCII})\p{Cc}/u
+
+export const claimText = is(
+  StringSchema.check(
+    makeFilter(
       (value) =>
         value.length > 0 &&
-        value.trim() === value &&
-        // biome-ignore lint/suspicious/noControlCharactersInRegex: Preserve the Claim text contract.
-        !/[\u0000-\u001f\u007f]/u.test(value),
+        trim(value) === value &&
+        !containsAsciiControl(value),
     ),
   ),
 )
 
-export const nonemptyText = Schema.is(
-  Schema.String.check(Schema.makeFilter((value) => value.trim().length > 0)),
+const nonemptyTextSchema = StringSchema.check(
+  makeFilter((value) => trim(value).length > 0),
 )
+export const nonemptyText = is(nonemptyTextSchema)
 
-// ObjectKeyword also accepts functions, so filter them out. Unlike a Record
-// decoder, this does not evaluate unexpected property values or getters.
-export const isRecord = Schema.is(
-  Schema.ObjectKeyword.check(
-    Schema.makeFilter(
-      (value) => typeof value === "object" && !Array.isArray(value),
-    ),
-  ),
-) as (value: unknown) => value is Record<string, unknown>
+const objectRecordSchema = ObjectKeyword.pipe(refine(isObject))
+export const isRecord = is(objectRecordSchema)
 
-export const hasOnlyKeys = (
+export const isStructuralPage = (filename: string): boolean =>
+  contains(structuralPages, toLowerCase(filename))
+
+export const containsAsciiControl = (value: string): boolean =>
+  asciiControl.test(value)
+
+export const hasOnlyKeys = <const Key extends string>(
   value: unknown,
-  allowed: readonly string[],
-  // biome-ignore lint/plugin/no-manual-data-guard: Check own enumerable keys without reading values, preserving validation and error order.
-): value is Record<string, unknown> =>
-  isRecord(value) && Object.keys(value).every((key) => allowed.includes(key))
+  allowed: ReadonlyArray<Key>,
+): value is Partial<Record<Key, unknown>> => {
+  const allowedKeys: ReadonlyArray<string> = allowed
+  return (
+    isRecord(value) && every(keys(value), (key) => allowedKeys.includes(key))
+  )
+}

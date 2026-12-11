@@ -1,13 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
+    "oxlint.config.mjs",
     "tools/*.mjs",
     "tests/**/*.test.js",
     "src/**/*.test.ts",
     "src/action/main.ts",
     "src/cli/main.ts"
   ],
-  "ignoreDependencies": ["linteffect"],
   "project": ["src/**/*.js", "src/**/*.ts", "tools/**/*.mjs", "tests/**/*.test.js"],
   "ignoreIssues": { "src/vendor/**": ["exports"] }
 }

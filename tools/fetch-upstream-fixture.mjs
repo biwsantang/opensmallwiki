@@ -6,8 +6,9 @@ const commit = "b7027e3299c666e426cf218b3412a05767f702b6"
 const base = `https://raw.githubusercontent.com/langchain-ai/openwiki/${commit}/`
 const read = async (path) => {
   const response = await fetch(base + path)
-  if (!response.ok)
+  if (!response.ok) {
     throw new Error(`Unable to fetch ${path}: ${response.status}`)
+  }
   return response.text()
 }
 const [page, sidecarText] = await Promise.all([
@@ -23,7 +24,12 @@ const paths = [
       ),
     ),
   ),
-].sort()
+].sort((left, right) => {
+  if (left === right) {
+    return 0
+  }
+  return left < right ? -1 : 1
+})
 const sources = Object.fromEntries(
   await Promise.all(paths.map(async (path) => [path, await read(path)])),
 )
