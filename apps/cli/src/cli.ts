@@ -1,8 +1,5 @@
 import { decodeJsonEffect, serializeJsonText } from '@opensmallwiki/core/json';
-import {
-  formatPropertyValue,
-  readProperty,
-} from '@opensmallwiki/core/property';
+import { formatPropertyValue, readProperty } from '@opensmallwiki/core/property';
 import { decodeUtf8 } from '@opensmallwiki/core/utf8';
 import { contains } from 'effect/Array';
 import { match as matchBoolean } from 'effect/Boolean';
@@ -32,15 +29,17 @@ const reportFailure = Effect.fn('reportCliFailure')(function* ({
 }) {
   const error = failure._tag === 'CliArgumentError' ? failure : failure.cause;
 
-  const message =
-    readProperty({ source: error, key: 'message' }) ?? String(error);
+  const message = readProperty({ source: error, key: 'message' }) ?? String(error);
 
   const diagnostic = yield* matchBoolean(jsonMode, {
     onFalse: () => Effect.succeed(`Error: ${formatPropertyValue(message)}`),
-    onTrue: () => Effect.orDie(serializeJsonText({
-      error: message,
-      code: readProperty({ source: error, key: 'code' }) ?? 'error',
-    })),
+    onTrue: () =>
+      Effect.orDie(
+        serializeJsonText({
+          error: message,
+          code: readProperty({ source: error, key: 'code' }) ?? 'error',
+        }),
+      ),
   });
 
   output.stderr(diagnostic);
@@ -66,28 +65,26 @@ const writeCommandResult = Effect.fn('writeCommandResult')(function* ({
     });
   });
 
-  const writeResult = Effect.catchTag(printed, 'SchemaError', (cause) => Effect.fail(CliCommandFailure.make({ source: 'output', cause })),
-  );
+  const writeResult = Effect.catchTag(printed, 'SchemaError', (cause) => Effect.fail(CliCommandFailure.make({ source: 'output', cause })));
 
   return yield* Effect.matchEffect(writeResult, {
     onSuccess: () => Effect.succeed(execution.exitCode),
-    onFailure: (failure) => reportFailure({
-      failure,
-      jsonMode,
-      output,
-    }),
+    onFailure: (failure) =>
+      reportFailure({
+        failure,
+        jsonMode,
+        output,
+      }),
   });
 });
 
 const functionMethods: {
-  bind: (this: CliTypes.StdinIterator['next'], iterator: CliTypes.StdinIterator,) => () => Promise<IteratorResult<Uint8Array, void>>;
+  bind: (this: CliTypes.StdinIterator['next'], iterator: CliTypes.StdinIterator) => () => Promise<IteratorResult<Uint8Array, void>>;
 } = Function.prototype;
 
 const iteratorDone = (result: IteratorResult<Uint8Array, void>): result is IteratorReturnResult<void> => isTruthy(result.done);
 
-const readUpdateInput = Effect.fn('readWikiUpdateStdin')(function* ({
-  stdin,
-}: Pick<CliTypes.CliServices<never>, 'stdin'>) {
+const readUpdateInput = Effect.fn('readWikiUpdateStdin')(function* ({ stdin }: Pick<CliTypes.CliServices<never>, 'stdin'>) {
   const { iterator, next } = yield* Effect.try({
     try: () => {
       const input: CliTypes.StdinIterator = stdin[Symbol.asyncIterator]();
@@ -100,10 +97,7 @@ const readUpdateInput = Effect.fn('readWikiUpdateStdin')(function* ({
   });
 
   const pull = Effect.tryPromise({
-    try: () => Promise.resolve(next()).then((result) => iteratorDone(result)
-      ? undefined
-      : { chunk: result.value },
-    ),
+    try: () => Promise.resolve(next()).then((result) => (iteratorDone(result) ? undefined : { chunk: result.value })),
     catch: (cause) => CliCommandFailure.make({ source: 'stdin', cause }),
   });
 
@@ -136,8 +130,7 @@ const readUpdateInput = Effect.fn('readWikiUpdateStdin')(function* ({
       catch: (cause) => CliCommandFailure.make({ source: 'stdin', cause }),
     });
 
-    size = yield* Effect.tapError(appendChunk, () => Effect.match(closeInput, { onFailure: constVoid, onSuccess: constVoid }),
-    );
+    size = yield* Effect.tapError(appendChunk, () => Effect.match(closeInput, { onFailure: constVoid, onSuccess: constVoid }));
     item = yield* pull;
   }
 
@@ -160,54 +153,51 @@ const dispatchCommand = Effect.fn('dispatchWikiCommand')(function* <E, R>({
   const root = opts['--root'] ?? services.cwd;
   const page = opts['--page'] ?? '';
 
-  const serviceFailure =
-    mapServiceFailure ??
-    ((cause: E) => CliCommandFailure.make({ source: 'service', cause }));
+  const serviceFailure = mapServiceFailure ?? ((cause: E) => CliCommandFailure.make({ source: 'service', cause }));
 
   const dispatched: {
     output: CliTypes.CommandResult;
     summary?: CliTypes.Summary;
   } = yield* Match.value(command).pipe(
-    Match.when('init', (kind) => Effect.mapBoth(services.init(positional[0] ?? '.'), {
-      onFailure: serviceFailure,
-      onSuccess: (value) => ({ output: { command: kind, value } }),
-    }),
-    ),
-    Match.when('changes', (kind) => Effect.mapBoth(services.changes(root, opts['--since'] ?? ''), {
-      onFailure: serviceFailure,
-      onSuccess: (value) => ({ output: { command: kind, value } }),
-    }),
-    ),
-    Match.when('list', (kind) => Effect.mapBoth(services.list(root), {
-      onFailure: serviceFailure,
-      onSuccess: (value) => ({ output: { command: kind, value } }),
-    }),
-    ),
-    Match.when('show', (kind) => Effect.mapBoth(services.show(root, page), {
-      onFailure: serviceFailure,
-      onSuccess: (value) => ({ output: { command: kind, value } }),
-    }),
-    ),
-    Match.when('check', (kind) => {
-      const checked = isTruthy(opts['--all'])
-        ? services.checkAll(root)
-        : services.check(root, page);
-
-      return Effect.mapBoth(checked, {
+    Match.when('init', (kind) =>
+      Effect.mapBoth(services.init(positional[0] ?? '.'), {
         onFailure: serviceFailure,
         onSuccess: (value) => ({ output: { command: kind, value } }),
-      });
-    }),
-    Match.when('update', (kind) => Effect.gen(function* () {
-      const input = yield* readUpdateInput(services);
-      const decisions = yield* decodeJsonEffect({ input });
+      }),
+    ),
+    Match.when('changes', (kind) =>
+      Effect.mapBoth(services.changes(root, opts['--since'] ?? ''), {
+        onFailure: serviceFailure,
+        onSuccess: (value) => ({ output: { command: kind, value } }),
+      }),
+    ),
+    Match.when('list', (kind) =>
+      Effect.mapBoth(services.list(root), {
+        onFailure: serviceFailure,
+        onSuccess: (value) => ({ output: { command: kind, value } }),
+      }),
+    ),
+    Match.when('show', (kind) =>
+      Effect.mapBoth(services.show(root, page), {
+        onFailure: serviceFailure,
+        onSuccess: (value) => ({ output: { command: kind, value } }),
+      }),
+    ),
+    Match.when('check', (kind) =>
+      Effect.mapBoth(isTruthy(opts['--all']) ? services.checkAll(root) : services.check(root, page), {
+        onFailure: serviceFailure,
+        onSuccess: (value) => ({ output: { command: kind, value } }),
+      }),
+    ),
+    Match.when('update', (kind) =>
+      Effect.gen(function* () {
+        const input = yield* readUpdateInput(services);
+        const decisions = yield* decodeJsonEffect({ input });
 
-      const { result: value, summary } = yield* services
-        .update(root, page, decisions)
-        .pipe(Effect.mapError(serviceFailure));
+        const { result: value, summary } = yield* services.update(root, page, decisions).pipe(Effect.mapError(serviceFailure));
 
-      return { output: { command: kind, value }, summary };
-    }),
+        return { output: { command: kind, value }, summary };
+      }),
     ),
     Match.exhaustive,
   );
@@ -217,9 +207,7 @@ const dispatchCommand = Effect.fn('dispatchWikiCommand')(function* <E, R>({
 
   const exitCode =
     (hasProperty(result, 'status') && result.status === 'issues') ||
-    (output.command === 'list' &&
-      hasProperty(output.value, 'issues') &&
-      isTruthy(output.value.issues.length))
+    (output.command === 'list' && hasProperty(output.value, 'issues') && isTruthy(output.value.issues.length))
       ? 2
       : 0;
 
@@ -255,36 +243,41 @@ export const cliEffect = Effect.fn('runWikiCli')(function* <Version, R, E>({
     const parsed = yield* parseArguments(argv);
     return yield* Match.value(parsed).pipe(
       Match.discriminatorsExhaustive('kind')({
-        version: () => Effect.sync(() => {
-          output.stdout(version);
-          return 0 as const;
-        }),
-        help: () => Effect.sync(() => {
-          output.stdout(usage);
-          return 0 as const;
-        }),
-        command: (command) => Effect.flatMap(
-          dispatchCommand({
-            parsed: command,
-            services,
-            mapServiceFailure,
+        version: () =>
+          Effect.sync(() => {
+            output.stdout(version);
+            return 0 as const;
           }),
-          (execution) => writeCommandResult({
-            execution,
-            jsonMode,
-            output,
+        help: () =>
+          Effect.sync(() => {
+            output.stdout(usage);
+            return 0 as const;
           }),
-        ),
+        command: (command) =>
+          Effect.flatMap(
+            dispatchCommand({
+              parsed: command,
+              services,
+              mapServiceFailure,
+            }),
+            (execution) =>
+              writeCommandResult({
+                execution,
+                jsonMode,
+                output,
+              }),
+          ),
       }),
     );
   });
 
   return yield* Effect.matchEffect(program, {
-    onFailure: (failure) => reportFailure({
-      failure,
-      jsonMode,
-      output,
-    }),
+    onFailure: (failure) =>
+      reportFailure({
+        failure,
+        jsonMode,
+        output,
+      }),
     onSuccess: Effect.succeed,
   });
 });

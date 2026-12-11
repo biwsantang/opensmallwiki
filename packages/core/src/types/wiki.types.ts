@@ -17,11 +17,8 @@ export interface WikiPageListing {
 }
 
 export interface WikiPageReader {
-  check(root: string, page: string,): Effect<{ issues: WikiIssue[] }, ClaimsOperationFailure>;
-  show(root: string, page: string,): Effect<
-    { sidecar: { claims: { length: number } } | null },
-    ClaimsOperationFailure
-  >;
+  check(root: string, page: string): Effect<{ issues: WikiIssue[] }, ClaimsOperationFailure>;
+  show(root: string, page: string): Effect<{ sidecar: { claims: { length: number } } | null }, ClaimsOperationFailure>;
 }
 
 export interface WikiIgnore {

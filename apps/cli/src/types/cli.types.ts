@@ -93,32 +93,18 @@ export interface CommandExecution {
   exitCode: number;
 }
 
-export type StdinIterator = Pick<
-  AsyncIterator<Uint8Array, void>,
-  'next' | 'return'
->;
+export type StdinIterator = Pick<AsyncIterator<Uint8Array, void>, 'next' | 'return'>;
 
-export interface CliServices<
-  CommandError = CliCommandFailure['cause'],
-  Services = never,
-> {
+export interface CliServices<CommandError = CliCommandFailure['cause'], Services = never> {
   cwd: string;
   stdin: AsyncIterable<Uint8Array, void>;
   init(path: string): Effect<InitResult, CommandError, Services>;
-  changes(root: string, since: string,): Effect<ChangesResult, CommandError, Services>;
+  changes(root: string, since: string): Effect<ChangesResult, CommandError, Services>;
   list(root: string): Effect<ListResult, CommandError, Services>;
   show(root: string, page: string): Effect<ShowResult, CommandError, Services>;
-  check(root: string, page: string,): Effect<CheckResult, CommandError, Services>;
+  check(root: string, page: string): Effect<CheckResult, CommandError, Services>;
   checkAll(root: string): Effect<CheckResult, CommandError, Services>;
-  update(
-    root: string,
-    page: string,
-    input: Json,
-  ): Effect<
-    { result: { page: string }; summary: Summary },
-    CommandError,
-    Services
-  >;
+  update(root: string, page: string, input: Json): Effect<{ result: { page: string }; summary: Summary }, CommandError, Services>;
 }
 
 export interface CliOutputWriter<Version> {

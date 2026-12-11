@@ -7,18 +7,14 @@ import type { Effect } from 'effect/Effect';
 import type { PlatformError } from 'effect/PlatformError';
 
 export const originalPlatformError = matchType().pipe(
-  when(isPlatformError, (error) => error.cause === undefined ? error : error.cause,
-  ),
+  when(isPlatformError, (error) => (error.cause === undefined ? error : error.cause)),
   orElse(identity),
 );
 
 export const errorMessage = flow(
   originalPlatformError,
   matchType().pipe(
-    when(
-      and(isObjectOrArray, hasProperty('message')),
-      (original) => isString(original.message) ? original.message : undefined,
-    ),
+    when(and(isObjectOrArray, hasProperty('message')), (original) => (isString(original.message) ? original.message : undefined)),
     orElse(constUndefined),
   ),
 );

@@ -69,10 +69,10 @@ Workspace code uses Effect subpaths such as `import * as Effect from
 `tests/packaging/lint.test.js` checks that generator bodies still receive those
 diagnostics and that workspace imports respect the package boundaries.
 
-`npm run format` uses Oxfmt for JavaScript and build scripts and uses the active
-Arch layout rules for TypeScript. `oxlint.format.config.mjs` derives those
-layout rules from `oxlint.config.mjs`: Oxfmt's TypeScript output conflicts with
-some required Arch layouts. Run `npm run format:check` to check both scopes.
+`npm run format` uses Oxfmt for TypeScript, JavaScript, and build scripts.
+TypeScript uses a 140-column print width; JavaScript keeps 80. The lint config
+defers to Oxfmt on the TypeScript wrapping and indentation rules that conflict
+with its output. Run `npm run format:check` to verify formatting without writes.
 
 The presets also disagree on type imports: `arch/types-namespace-import`
 requests a namespace for four types from one module, while

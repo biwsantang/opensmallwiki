@@ -7,13 +7,7 @@ import { createClaimsOperations } from '@opensmallwiki/core/claims';
 import { liveSaveFiles } from '@opensmallwiki/core/claims/save';
 import { parsePackageVersion } from '@opensmallwiki/core/json';
 import { originalPlatformError } from '@opensmallwiki/core/platform-error';
-import {
-  changes,
-  checkWikiProgram,
-  initWikiProgram,
-  listWikiProgram,
-  wikiPages,
-} from '@opensmallwiki/core/wiki';
+import { changes, checkWikiProgram, initWikiProgram, listWikiProgram, wikiPages } from '@opensmallwiki/core/wiki';
 import * as Console from 'effect/Console';
 import { layerWebCrypto } from 'effect/crypto/SecureRandom';
 import * as Effect from 'effect/Effect';
@@ -29,18 +23,11 @@ import type { WikiOperationFailure } from '@opensmallwiki/core/wiki/errors';
 
 const packageJsonUrl = new URL('../package.json', import.meta.url);
 
-const cliPlatform = [
-  nodeFileSystem,
-  nodePath,
-  layerDigest,
-  layerWebCrypto,
-] as const;
+const cliPlatform = [nodeFileSystem, nodePath, layerDigest, layerWebCrypto] as const;
 
 const cliCommands = [liveSaveFiles, wikiPages, nodeChildProcess] as const;
 
-const services = Layer.mergeAll(...cliCommands).pipe(
-  Layer.provideMerge(Layer.mergeAll(...cliPlatform)),
-);
+const services = Layer.mergeAll(...cliCommands).pipe(Layer.provideMerge(Layer.mergeAll(...cliPlatform)));
 
 await using runtime = ManagedRuntime.make(services);
 
@@ -57,9 +44,7 @@ const startCli = Effect.fn('startWikiCli')(
       text: Buffer.from(packageBytes).toString('utf8'),
     });
 
-    const version = yield* packageVersion.pipe(
-      Effect.catch(({ cause }) => Effect.die(cause)),
-    );
+    const version = yield* packageVersion.pipe(Effect.catch(({ cause }) => Effect.die(cause)));
 
     const commands = {
       cwd: process.cwd(),
@@ -76,11 +61,7 @@ const startCli = Effect.fn('startWikiCli')(
       stderr: (value) => process.stderr.write(`${value}\n`),
     };
 
-    return yield* cliEffect<
-      typeof version,
-      Layer.Success<typeof services>,
-      ClaimsOperationFailure | WikiOperationFailure
-    >({
+    return yield* cliEffect<typeof version, Layer.Success<typeof services>, ClaimsOperationFailure | WikiOperationFailure>({
       argv: process.argv.slice(2),
       version,
       services: commands,

@@ -37,7 +37,7 @@ exec lefthook run pre-commit --no-stage-fixed "$@"'
 
 staged_quality() {
   local list file
-  local -a files=() js_files=()
+  local -a files=()
   list=$(mktemp)
   trap 'rm -f -- "$list"' EXIT
   git diff --cached --name-only --diff-filter=ACMRT -z -- \
@@ -49,14 +49,11 @@ staged_quality() {
     git --literal-pathspecs diff --quiet -- "$file" ||
       fail "Stage or set aside unstaged changes before checking: $file"
     files+=("./$file")
-    [[ "$file" == *.ts ]] || js_files+=("./$file")
   done < "$list"
   rm -f -- "$list"
   trap - EXIT
-  if ((${#js_files[@]})); then
-    ./node_modules/.bin/oxfmt --check "${js_files[@]}"
-  fi
   if ((${#files[@]})); then
+    ./node_modules/.bin/oxfmt --check "${files[@]}"
     ./node_modules/.bin/effect-tsgo oxlint --type-aware \
       -c oxlint.config.mjs --deny-warnings "${files[@]}"
   fi

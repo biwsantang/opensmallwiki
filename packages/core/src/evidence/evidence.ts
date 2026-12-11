@@ -8,18 +8,14 @@ import { isTruthy } from 'effect/Predicate';
 import * as Result from 'effect/Result';
 import { includes, slice, split, toLowerCase } from 'effect/String';
 import { errorMessage, nullIfNotFound } from '../shared/platform-error.js';
-import {
-  EvidenceExternalError,
-  unwrapEvidenceFailure,
-} from './evidence.errors.js';
+import { EvidenceExternalError, unwrapEvidenceFailure } from './evidence.errors.js';
 import type * as EvidenceTypes from '../types/evidence.types.js';
 
 export type { Evidence, EvidenceAdapter } from '../types/evidence.types.js';
 
-export class EvidenceRepository extends Context.Service<
-  EvidenceRepository,
-  EvidenceTypes.EvidenceAdapter
->()('@opensmallwiki/core/evidence/evidence/EvidenceRepository') {}
+export class EvidenceRepository extends Context.Service<EvidenceRepository, EvidenceTypes.EvidenceAdapter>()(
+  '@opensmallwiki/core/evidence/evidence/EvidenceRepository',
+) {}
 
 const evidencePattern = /^repo-file-v1:sha256:[a-f0-9]{64}$/u;
 
@@ -60,14 +56,11 @@ export const supportedEvidence = <Range>({
   adapter,
 }: {
   item: EvidenceTypes.Evidence;
-  adapter: Pick<
-    EvidenceTypes.EvidenceAdapter<Range>,
-    'parse' | 'parseLineVersion'
-  >;
-}): boolean => Result.getOrElse(
-    Result.try(() => isTruthy(adapter.parse(item.resource).range)
-      ? adapter.parseLineVersion(item.version)
-      : evidencePattern.test(item.version),
+  adapter: Pick<EvidenceTypes.EvidenceAdapter<Range>, 'parse' | 'parseLineVersion'>;
+}): boolean =>
+  Result.getOrElse(
+    Result.try(() =>
+      isTruthy(adapter.parse(item.resource).range) ? adapter.parseLineVersion(item.version) : evidencePattern.test(item.version),
     ),
     () => false,
   );
@@ -91,11 +84,9 @@ export const resolveEvidenceEffect = Effect.fn('resolveEvidence')(function* ({
 
   yield* decoding.pipe(
     Result.filterOrFail(
-      (path) => !includes(path, '\\') &&
-        !some(split(path, '/'), (part) => part.length === 0 ||
-            part === '.' ||
-            part === '..' ||
-            toLowerCase(part) === '.git'),
+      (path) =>
+        !includes(path, '\\') &&
+        !some(split(path, '/'), (part) => part.length === 0 || part === '.' || part === '..' || toLowerCase(part) === '.git'),
       () => adapter.error('Invalid evidence path'),
     ),
     Effect.fromResult,
@@ -129,13 +120,7 @@ export const evidenceIssuesEffect = Effect.fn('evidenceIssues')(function* ({
 }) {
   const adapter = yield* EvidenceRepository;
 
-  const checkVersion = ({
-    claim,
-    item,
-  }: {
-    claim: EvidenceTypes.EvidenceClaim;
-    item: EvidenceTypes.Evidence;
-  }) => {
+  const checkVersion = ({ claim, item }: { claim: EvidenceTypes.EvidenceClaim; item: EvidenceTypes.Evidence }) => {
     const resolving = resolveEvidenceEffect({
       root,
       resource: item.resource,
@@ -143,37 +128,45 @@ export const evidenceIssuesEffect = Effect.fn('evidenceIssues')(function* ({
     });
 
     return Effect.match(resolving, {
-      onFailure: (failure): Result.Result<EvidenceTypes.EvidenceIssue, void> => Result.succeed({
-        code: 'evidence_unresolved',
-        claimId: claim.id,
-        resource: item.resource,
-        message: errorMessage(unwrapEvidenceFailure(failure)),
-      }),
-      onSuccess: (resolved): Result.Result<EvidenceTypes.EvidenceIssue, void> => matchBoolean(resolved.version === item.version, {
-        onTrue: () => Result.failVoid,
-        onFalse: () => Result.succeed({
-          code: 'evidence_changed',
+      onFailure: (failure): Result.Result<EvidenceTypes.EvidenceIssue, void> =>
+        Result.succeed({
+          code: 'evidence_unresolved',
           claimId: claim.id,
           resource: item.resource,
+          message: errorMessage(unwrapEvidenceFailure(failure)),
         }),
-      }),
+      onSuccess: (resolved): Result.Result<EvidenceTypes.EvidenceIssue, void> =>
+        matchBoolean(resolved.version === item.version, {
+          onTrue: () => Result.failVoid,
+          onFalse: () =>
+            Result.succeed({
+              code: 'evidence_changed',
+              claimId: claim.id,
+              resource: item.resource,
+            }),
+        }),
     });
   };
 
   const issuesByClaim = yield* Effect.forEach(
     claims,
-    (claim) => Effect.filterMapEffect(
-      claim.evidence,
-      (item) => matchBoolean(supportedEvidence({ item, adapter }), {
-        onTrue: () => checkVersion({ claim, item }),
-        onFalse: () => Effect.succeed(Result.succeed<EvidenceTypes.EvidenceIssue>({
-          code: 'evidence_version_unsupported',
-          claimId: claim.id,
-          resource: item.resource,
-        })),
-      }),
-      { concurrency: 1 },
-    ),
+    (claim) =>
+      Effect.filterMapEffect(
+        claim.evidence,
+        (item) =>
+          matchBoolean(supportedEvidence({ item, adapter }), {
+            onTrue: () => checkVersion({ claim, item }),
+            onFalse: () =>
+              Effect.succeed(
+                Result.succeed<EvidenceTypes.EvidenceIssue>({
+                  code: 'evidence_version_unsupported',
+                  claimId: claim.id,
+                  resource: item.resource,
+                }),
+              ),
+          }),
+        { concurrency: 1 },
+      ),
     { concurrency: 1 },
   );
 

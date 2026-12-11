@@ -11,11 +11,11 @@ export const replaceInstruction = Effect.fn('replaceWikiInstruction')(function* 
   content,
   mode,
 }: {
-    temporaryPath: string;
-    targetPath: string;
-    content: string;
-    mode: number;
-  }) {
+  temporaryPath: string;
+  targetPath: string;
+  content: string;
+  mode: number;
+}) {
   const files = yield* FileSystem.FileSystem;
 
   const write = writeStagedFile({
@@ -32,25 +32,33 @@ export const replaceInstruction = Effect.fn('replaceWikiInstruction')(function* 
   });
 
   const replace = Effect.gen(function* () {
-    yield* Effect.mapError(write, ({ operation, cause }) => InstructionIOError.make({ operation, cause }),
-    );
-    yield* Effect.mapError(files.rename(temporaryPath, targetPath), (error) => InstructionIOError.make({
-      operation: 'rename',
-      cause: originalPlatformError(error),
-    }),
+    yield* Effect.mapError(write, ({ operation, cause }) => InstructionIOError.make({ operation, cause }));
+    yield* Effect.mapError(files.rename(temporaryPath, targetPath), (error) =>
+      InstructionIOError.make({
+        operation: 'rename',
+        cause: originalPlatformError(error),
+      }),
     );
   });
 
   yield* replace.pipe(
-    Effect.catchIf((error) => error.operation !== 'open', (error) => removeTemporary.pipe(
-      Effect.catchIf((failure) => failure.reason._tag === 'NotFound', () => Effect.void),
-      Effect.mapError((failure) => InstructionIOError.make({
-        operation: 'cleanup',
-        cause: originalPlatformError(failure),
-      }),
-      ),
-      Effect.andThen(Effect.fail(error)),
-    )),
+    Effect.catchIf(
+      (error) => error.operation !== 'open',
+      (error) =>
+        removeTemporary.pipe(
+          Effect.catchIf(
+            (failure) => failure.reason._tag === 'NotFound',
+            () => Effect.void,
+          ),
+          Effect.mapError((failure) =>
+            InstructionIOError.make({
+              operation: 'cleanup',
+              cause: originalPlatformError(failure),
+            }),
+          ),
+          Effect.andThen(Effect.fail(error)),
+        ),
+    ),
     Effect.uninterruptible,
   );
 });

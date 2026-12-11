@@ -39,6 +39,19 @@ export default defineConfig({
       rules: { 'vitest/no-focused-tests': 'error' },
     },
     {
+      files: ['{apps/cli,apps/action,packages/core}/**/*.{ts,tsx,mts,cts}'],
+      rules: {
+        // Oxfmt owns wrapping and indentation for TypeScript.
+        'arch/layout-arrow-body': 'off',
+        'arch/layout-call-arguments': 'off',
+        'arch/layout-object': 'off',
+        'arch/layout-ternary': 'off',
+        'arch/layout-type-arguments': 'off',
+        'eslint-js/indent': 'off',
+        'arch/layout-call-depth': ['error', { max: 3, callbacks: true }],
+      },
+    },
+    {
       files: ['{apps/cli,apps/action,packages/core}/**/*'],
       rules: {
         'arch/copy-dashes': 'off',

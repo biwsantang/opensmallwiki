@@ -1,12 +1,6 @@
 import { assert, it } from 'vitest';
 import { formatPropertyValue } from '../property.js';
-import {
-  claimText,
-  containsAsciiControl,
-  hasOnlyKeys,
-  isRecord,
-  nonemptyText,
-} from '../validation.js';
+import { claimText, containsAsciiControl, hasOnlyKeys, isRecord, nonemptyText } from '../validation.js';
 
 it('formats property values with the same coercion as interpolation', () => {
   const value = {
@@ -18,11 +12,7 @@ it('formats property values with the same coercion as interpolation', () => {
 
   assert.strictEqual(formatPropertyValue(value), 'property text');
   assert.strictEqual(formatPropertyValue(undefined), 'undefined');
-  assert.throws(
-    () => formatPropertyValue(Symbol('not displayable')),
-    TypeError,
-    'Cannot convert a Symbol value to a string',
-  );
+  assert.throws(() => formatPropertyValue(Symbol('not displayable')), TypeError, 'Cannot convert a Symbol value to a string');
 });
 
 it('preserves the distinct Claim and metadata text rules', () => {

@@ -11,11 +11,7 @@ import { endsWith, localeCompare, replace, startsWith } from 'effect/String';
 import { nullIfNotFound } from '../shared/platform-error.js';
 import { isStructuralPage } from '../shared/validation.js';
 import { WikiError } from './wiki.errors.js';
-import type {
-  WikiIssue,
-  WikiPageListing,
-  WikiPageReader,
-} from '../types/wiki.types.js';
+import type { WikiIssue, WikiPageListing, WikiPageReader } from '../types/wiki.types.js';
 import type { PlatformError } from 'effect/PlatformError';
 
 export class WikiPages extends Context.Service<WikiPages, WikiPageReader>()('@opensmallwiki/core/wiki/wiki/WikiPages') {}
@@ -25,11 +21,7 @@ const message = Match.type().pipe(
   Match.orElse(() => undefined),
 );
 
-const discover = Effect.fn('discover')(function* ({
-  rootInput,
-}: {
-  rootInput: string;
-}) {
+const discover = Effect.fn('discover')(function* ({ rootInput }: { rootInput: string }) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   const root = yield* fs.realPath(rootInput);
@@ -37,9 +29,10 @@ const discover = Effect.fn('discover')(function* ({
   yield* Effect.filterOrFail(
     fs.lstat(wiki),
     (info) => info.type === 'Directory',
-    () => WikiError.make({
-      message: 'openwiki must be a directory, not a symlink',
-    }),
+    () =>
+      WikiError.make({
+        message: 'openwiki must be a directory, not a symlink',
+      }),
   );
 
   const pages: string[] = [];
@@ -65,15 +58,16 @@ const discover = Effect.fn('discover')(function* ({
 
       return matchBoolean(entry.type === 'File', {
         onTrue: () => found.push(join(next, '/')),
-        onFalse: () => issues.push({
-          code: 'unsupported_file_type',
-          path: join(sidecarsOnly ? ['.claims', ...next] : next, '/'),
-        }),
+        onFalse: () =>
+          issues.push({
+            code: 'unsupported_file_type',
+            path: join(sidecarsOnly ? ['.claims', ...next] : next, '/'),
+          }),
       });
     });
 
-    const isWikiLeaf = Effect.sync(() => endsWith(entry.name, sidecarsOnly ? '.json' : '.md') &&
-      (sidecarsOnly || !isStructuralPage({ filename: entry.name })),
+    const isWikiLeaf = Effect.sync(
+      () => endsWith(entry.name, sidecarsOnly ? '.json' : '.md') && (sidecarsOnly || !isStructuralPage({ filename: entry.name })),
     );
 
     yield* Match.value(entry.type).pipe(
@@ -81,11 +75,12 @@ const discover = Effect.fn('discover')(function* ({
         issues.push({ code: 'symlink_skipped', path: join(next, '/') });
         return Effect.void;
       }),
-      Match.when('Directory', () => walk({
-        dir: paths.join(dir, entry.name),
-        parts: next,
-        kind,
-      }),
+      Match.when('Directory', () =>
+        walk({
+          dir: paths.join(dir, entry.name),
+          parts: next,
+          kind,
+        }),
       ),
       Match.orElse(() => Effect.when(recordLeaf, isWikiLeaf)),
     );
@@ -105,12 +100,13 @@ const discover = Effect.fn('discover')(function* ({
     for (const entry of entries) {
       yield* matchBoolean(startsWith(entry.name, '.'), {
         onTrue: () => Effect.void,
-        onFalse: () => visitEntry({
-          entry,
-          dir,
-          parts,
-          kind,
-        }),
+        onFalse: () =>
+          visitEntry({
+            entry,
+            dir,
+            parts,
+            kind,
+          }),
       });
     }
   });
@@ -126,11 +122,12 @@ const discover = Effect.fn('discover')(function* ({
   const hasClaimsDirectory = claimsInfo?.type === 'Directory';
 
   yield* matchBoolean(hasClaimsDirectory, {
-    onTrue: () => walk({
-      dir: claimsPath,
-      parts: [],
-      kind: 'sidecars',
-    }),
+    onTrue: () =>
+      walk({
+        dir: claimsPath,
+        parts: [],
+        kind: 'sidecars',
+      }),
     onFalse: () => Effect.void,
   });
 
@@ -144,19 +141,11 @@ const discover = Effect.fn('discover')(function* ({
   return {
     root,
     pages,
-    issues: [
-      ...issues,
-      ...(claimsInfo !== null && !hasClaimsDirectory ? [{ code: 'invalid_claims_directory' }] : []),
-      ...orphanIssues,
-    ],
+    issues: [...issues, ...(claimsInfo !== null && !hasClaimsDirectory ? [{ code: 'invalid_claims_directory' }] : []), ...orphanIssues],
   };
 });
 
-export const listWikiEffect = Effect.fn('listWiki')(function* ({
-  rootInput,
-}: {
-  rootInput: string;
-}) {
+export const listWikiEffect = Effect.fn('listWiki')(function* ({ rootInput }: { rootInput: string }) {
   const { root, pages, issues } = yield* discover({ rootInput });
   const reader = yield* WikiPages;
 
@@ -196,11 +185,7 @@ export const listWikiEffect = Effect.fn('listWiki')(function* ({
   };
 });
 
-export const checkWikiEffect = Effect.fn('checkWiki')(function* ({
-  rootInput,
-}: {
-  rootInput: string;
-}) {
+export const checkWikiEffect = Effect.fn('checkWiki')(function* ({ rootInput }: { rootInput: string }) {
   const { root, pages, issues } = yield* discover({ rootInput });
   const reader = yield* WikiPages;
 
@@ -210,9 +195,7 @@ export const checkWikiEffect = Effect.fn('checkWiki')(function* ({
       const page = `/openwiki/${name}`;
       return Effect.match(reader.check(root, page), {
         onSuccess: (result) => Array.from(result.issues, (issue) => ({ page, ...issue })),
-        onFailure: ({ cause }) => [
-          { code: 'page_check_error', page, message: message(cause) },
-        ],
+        onFailure: ({ cause }) => [{ code: 'page_check_error', page, message: message(cause) }],
       });
     },
     { concurrency: 1 },
@@ -222,7 +205,10 @@ export const checkWikiEffect = Effect.fn('checkWiki')(function* ({
 
   const status = pipe(
     Match.value({ issues: allIssues.length, pages: pages.length }),
-    Match.when(({ issues: count }) => count > 0, () => 'issues' as const),
+    Match.when(
+      ({ issues: count }) => count > 0,
+      () => 'issues' as const,
+    ),
     Match.when({ pages: 0 }, () => 'empty' as const),
     Match.orElse(() => 'ok' as const),
   );

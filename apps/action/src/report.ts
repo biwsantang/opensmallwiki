@@ -12,52 +12,36 @@ import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { includes, replaceAll, slice, split } from 'effect/String';
 import { actionErrorMessage, CommentDeliveryError } from './action.errors.js';
-import type {
-  ActionFinding,
-  ActionReport,
-  CommentOptions,
-} from './types/action.types.js';
+import type { ActionFinding, ActionReport, CommentOptions } from './types/action.types.js';
 
-const warnings = new Set([
-  'page_changed',
-  'evidence_changed',
-  'evidence_unresolved',
-  'orphan_sidecar',
-]);
+const warnings = new Set(['page_changed', 'evidence_changed', 'evidence_unresolved', 'orphan_sidecar']);
 
 const githubUserFields = { login: Schema.NonEmptyString };
 const decodeUser = Schema.decodeUnknownEffect(Schema.Struct(githubUserFields));
 
-const decodeComments = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
-  id: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-  user: Schema.NullOr(Schema.Struct(githubUserFields)),
-  body: Schema.String.pipe(
-    Schema.NullOr,
-    Schema.optionalKey,
+const decodeComments = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      id: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+      user: Schema.NullOr(Schema.Struct(githubUserFields)),
+      body: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
+    }),
   ),
-})));
+);
 
-const commentFailure = ({ cause }: Pick<CommentDeliveryError, 'cause'>) => CommentDeliveryError.make({
-  message: actionErrorMessage(cause),
-  cause,
-});
+const commentFailure = ({ cause }: Pick<CommentDeliveryError, 'cause'>) =>
+  CommentDeliveryError.make({
+    message: actionErrorMessage(cause),
+    cause,
+  });
 
 export function counts(report: ActionReport) {
-  const warning = reduce(report.issues, 0, (total, issue) => warnings.has(issue.code)
-    ? total + 1
-    : total,
-  );
+  const warning = reduce(report.issues, 0, (total, issue) => (warnings.has(issue.code) ? total + 1 : total));
 
   return { warning, error: report.issues.length - warning };
 }
 
-function renderFindingText({
-  value,
-  limit,
-}: {
-  value: string | undefined;
-  limit: number;
-}) {
+function renderFindingText({ value, limit }: { value: string | undefined; limit: number }) {
   return pipe(
     value,
     String,
@@ -78,15 +62,7 @@ function renderFindingText({
   );
 }
 
-function findingCell({
-  issue,
-  primary,
-  fallback,
-}: {
-  issue: ActionFinding;
-  primary: 'page' | 'resource';
-  fallback: 'path' | 'message';
-}) {
+function findingCell({ issue, primary, fallback }: { issue: ActionFinding; primary: 'page' | 'resource'; fallback: 'path' | 'message' }) {
   const preferred = issue[primary];
   const value = isTruthy(preferred) ? preferred : issue[fallback];
   return renderFindingText({
@@ -115,21 +91,10 @@ function findingRow(issue: ActionFinding) {
   return `| ${level} | ${location} | ${code} | ${detail} |`;
 }
 
-function findingTable({
-  heading,
-  report,
-}: {
-  heading: readonly string[];
-  report: ActionReport;
-}) {
-  const table = [
-    '',
-    '| Severity | Page or path | Issue | Details |',
-    '| --- | --- | --- | --- |',
-  ];
+function findingTable({ heading, report }: { heading: readonly string[]; report: ActionReport }) {
+  const table = ['', '| Severity | Page or path | Issue | Details |', '| --- | --- | --- | --- |'];
 
-  let remainingBytes =
-    45_000 - Buffer.byteLength(join([...heading, ...table], '\n'));
+  let remainingBytes = 45_000 - Buffer.byteLength(join([...heading, ...table], '\n'));
 
   const rows = takeWhileFilter(report.issues.slice(0, 50), (issue) => {
     const row = findingRow(issue);
@@ -140,33 +105,16 @@ function findingTable({
 
   return matchBoolean(report.issues.length > rows.length, {
     onFalse: () => [...table, ...rows],
-    onTrue: () => [
-      ...table,
-      ...rows,
-      '',
-      `${report.issues.length - rows.length} more finding(s); see the workflow log.`,
-    ],
+    onTrue: () => [...table, ...rows, '', `${report.issues.length - rows.length} more finding(s); see the workflow log.`],
   });
 }
 
-export const marker = Effect.fn('wikiReportMarker')(function* ({
-  root,
-}: {
-  root: string;
-}) {
+export const marker = Effect.fn('wikiReportMarker')(function* ({ root }: { root: string }) {
   const digest = yield* sha256Hex({ value: root });
   return `<!-- opensmallwiki:${slice(digest, 0, 24)} -->`;
 });
 
-export function render({
-  report,
-  markerText,
-  runUrl = '',
-}: {
-  report: ActionReport;
-  markerText: string;
-  runUrl?: string;
-}) {
+export function render({ report, markerText, runUrl = '' }: { report: ActionReport; markerText: string; runUrl?: string }) {
   const total = counts(report);
 
   const headings = {
@@ -186,17 +134,11 @@ export function render({
       : `Checked **${report.pagesChecked} materialized page(s)**. Errors: **${total.error}**; warnings: **${total.warning}**.`,
   ];
 
-  const findings =
-    !checkFailed && report.issues.length > 0 ? findingTable({ heading, report }) : [];
-
-  const runLink =
-    runUrl.length > 0 ? ['', `[View workflow run](${runUrl})`] : [];
-
   return join(
     [
       ...heading,
-      ...findings,
-      ...runLink,
+      ...(!checkFailed && report.issues.length > 0 ? findingTable({ heading, report }) : []),
+      ...(runUrl.length > 0 ? ['', `[View workflow run](${runUrl})`] : []),
       '',
       '<sub>Checks materialized files only; this does not establish complete Wiki freshness or factual correctness.</sub>',
     ],
@@ -217,10 +159,11 @@ export const commentEffect = Effect.fn('deliverWikiComment')(function* ({
   const [owner, repo = ''] = split(repository, '/');
 
   const octokit = yield* Effect.try({
-    try: () => getOctokit(token, {
-      baseUrl: api,
-      request: request === undefined ? {} : { fetch: request },
-    }),
+    try: () =>
+      getOctokit(token, {
+        baseUrl: api,
+        request: request === undefined ? {} : { fetch: request },
+      }),
     catch: (cause) => commentFailure({ cause }),
   });
 
@@ -232,27 +175,28 @@ export const commentEffect = Effect.fn('deliverWikiComment')(function* ({
     };
   });
 
-  const classifyRequestError = (operation: string, cause: Parameters<typeof commentFailure>[0]['cause']) => Match.value(cause).pipe(
-    Match.when(Match.instanceOf(RequestError), (error) => matchBoolean(error.response === undefined, {
-      onTrue: () => commentFailure({ cause: error.cause ?? error }),
-      onFalse: () => CommentDeliveryError.make({
-        message: `comment ${operation} failed (HTTP ${error.status})`,
-        cause: error,
-      }),
-    })),
-    Match.orElse((error) => commentFailure({ cause: error })),
-  );
+  const classifyRequestError = (operation: string, cause: Parameters<typeof commentFailure>[0]['cause']) =>
+    Match.value(cause).pipe(
+      Match.when(Match.instanceOf(RequestError), (error) =>
+        matchBoolean(error.response === undefined, {
+          onTrue: () => commentFailure({ cause: error.cause ?? error }),
+          onFalse: () =>
+            CommentDeliveryError.make({
+              message: `comment ${operation} failed (HTTP ${error.status})`,
+              cause: error,
+            }),
+        }),
+      ),
+      Match.orElse((error) => commentFailure({ cause: error })),
+    );
 
-  const call = Effect.fn('githubCommentRequest')(<A>({
-    run,
-    operation,
-  }: {
-      run: () => PromiseLike<A>;
-      operation: 'author' | 'lookup' | 'delivery';
-    }) => Effect.tryPromise({
-      try: run,
-      catch: (cause) => classifyRequestError(operation, cause),
-    }));
+  const call = Effect.fn('githubCommentRequest')(
+    <A>({ run, operation }: { run: () => PromiseLike<A>; operation: 'author' | 'lookup' | 'delivery' }) =>
+      Effect.tryPromise({
+        try: run,
+        catch: (cause) => classifyRequestError(operation, cause),
+      }),
+  );
 
   const lookupAuthor = call({
     run: () => octokit.rest.users.getAuthenticated(),
@@ -262,88 +206,96 @@ export const commentEffect = Effect.fn('deliverWikiComment')(function* ({
   const authorResponse = yield* lookupAuthor.pipe(
     Effect.asSome,
     Effect.catchIf(
-      (error) => error.cause instanceof RequestError &&
-        error.cause.response !== undefined,
+      (error) => error.cause instanceof RequestError && error.cause.response !== undefined,
       () => Effect.succeedNone,
     ),
   );
 
   const author = yield* Option.match(authorResponse, {
     onNone: () => Effect.succeed({ login: 'github-actions[bot]' }),
-    onSome: ({ data }) => decodeUser(data).pipe(
-      Effect.mapError((cause) => CommentDeliveryError.make({
-        message: 'invalid GitHub comment author response',
-        cause,
-      }),
+    onSome: ({ data }) =>
+      decodeUser(data).pipe(
+        Effect.mapError((cause) =>
+          CommentDeliveryError.make({
+            message: 'invalid GitHub comment author response',
+            cause,
+          }),
+        ),
       ),
-    ),
   });
 
   const inspectPage = Effect.fn('inspectWikiCommentPage')(function* (page: number) {
     const response = yield* call({
-      run: () => octokit.rest.issues.listComments({
-        owner,
-        repo,
-        issue_number: number,
-        per_page: 100,
-        page,
-      }),
+      run: () =>
+        octokit.rest.issues.listComments({
+          owner,
+          repo,
+          issue_number: number,
+          per_page: 100,
+          page,
+        }),
       operation: 'lookup',
     });
 
     const comments = yield* decodeComments(response.data).pipe(
-      Effect.mapError((cause) => CommentDeliveryError.make({
-        message: 'invalid GitHub comment page response',
-        cause,
-      }),
+      Effect.mapError((cause) =>
+        CommentDeliveryError.make({
+          message: 'invalid GitHub comment page response',
+          cause,
+        }),
       ),
     );
 
-    const marked = findFirst(comments, (comment) => comment.user?.login === author.login &&
-        isNotNullish(comment.body) &&
-        includes(comment.body, markerText));
+    const marked = findFirst(
+      comments,
+      (comment) => comment.user?.login === author.login && isNotNullish(comment.body) && includes(comment.body, markerText),
+    );
 
-    return Option.isSome(marked) || comments.length < 100
-      ? Result.succeed(marked)
-      : Result.failVoid;
+    return Option.isSome(marked) || comments.length < 100 ? Result.succeed(marked) : Result.failVoid;
   });
 
   const found = yield* Effect.findFirstFilter(range(1, 100), inspectPage);
 
-  const existing = yield* Effect.fromOption(found, () => CommentDeliveryError.make({
-    message: 'comment lookup exceeded pagination limit',
-  }),
+  const existing = yield* Effect.fromOption(found, () =>
+    CommentDeliveryError.make({
+      message: 'comment lookup exceeded pagination limit',
+    }),
   );
 
   return yield* Option.match(existing, {
-    onSome: (comment) => Effect.as(
-      call({
-        run: () => octokit.rest.issues.updateComment({
-          owner,
-          repo,
-          comment_id: comment.id,
-          body,
-          request: { parseSuccessResponseBody: false },
-        }),
-        operation: 'delivery',
-      }),
-        'updated' as const,
-    ),
-    onNone: () => matchBoolean(create, {
-      onTrue: () => Effect.as(
+    onSome: (comment) =>
+      Effect.as(
         call({
-          run: () => octokit.rest.issues.createComment({
-            owner,
-            repo,
-            issue_number: number,
-            body,
-            request: { parseSuccessResponseBody: false },
-          }),
+          run: () =>
+            octokit.rest.issues.updateComment({
+              owner,
+              repo,
+              comment_id: comment.id,
+              body,
+              request: { parseSuccessResponseBody: false },
+            }),
           operation: 'delivery',
         }),
-            'posted' as const,
+        'updated' as const,
       ),
-      onFalse: () => Effect.succeed('skipped' as const),
-    }),
+    onNone: () =>
+      matchBoolean(create, {
+        onTrue: () =>
+          Effect.as(
+            call({
+              run: () =>
+                octokit.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: number,
+                  body,
+                  request: { parseSuccessResponseBody: false },
+                }),
+              operation: 'delivery',
+            }),
+            'posted' as const,
+          ),
+        onFalse: () => Effect.succeed('skipped' as const),
+      }),
   });
 });

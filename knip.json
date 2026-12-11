@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["oxlint*.config.mjs", "tools/*.mjs", "tests/**/*.test.js"],
+      "entry": ["oxlint.config.mjs", "tools/*.mjs", "tests/**/*.test.js"],
       "project": ["tools/**/*.mjs", "tests/**/*.{js,ts}"]
     },
     "apps/*": {

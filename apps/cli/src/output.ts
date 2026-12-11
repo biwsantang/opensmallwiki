@@ -25,26 +25,21 @@ Options:
   --help          Show help
   --version       Show version`;
 
-const shownPageLines = ({ page, sidecar }: Extract<CommandResult, { command: 'show' }>['value']) => Match.value(sidecar).pipe(
-  Match.when(null, () => [`Page: ${page}`, 'No Claims sidecar.']),
-  Match.orElse((current) => [
-    `Page: ${page}`,
-    `Page version: ${current.pageVersion}`,
-    `Claims: ${current.claims.length}`,
-    ...flatMap(current.claims, (claim) => [
-      `- ${claim.id}: ${claim.statement}`,
-      ...map(claim.evidence, (evidence) => `  ${evidence.resource} (${evidence.version})`),
+const shownPageLines = ({ page, sidecar }: Extract<CommandResult, { command: 'show' }>['value']) =>
+  Match.value(sidecar).pipe(
+    Match.when(null, () => [`Page: ${page}`, 'No Claims sidecar.']),
+    Match.orElse((current) => [
+      `Page: ${page}`,
+      `Page version: ${current.pageVersion}`,
+      `Claims: ${current.claims.length}`,
+      ...flatMap(current.claims, (claim) => [
+        `- ${claim.id}: ${claim.statement}`,
+        ...map(claim.evidence, (evidence) => `  ${evidence.resource} (${evidence.version})`),
+      ]),
     ]),
-  ]),
-);
+  );
 
-export function formatOutput({
-  output,
-  summary,
-}: {
-  output: CommandResult;
-  summary?: Summary | undefined;
-}): string {
+export function formatOutput({ output, summary }: { output: CommandResult; summary?: Summary | undefined }): string {
   const lines = Match.value(output).pipe(
     Match.discriminatorsExhaustive('command')({
       init: ({ value }) => [
@@ -55,37 +50,25 @@ export function formatOutput({
       changes: ({ value }) => [
         `Baseline: ${value.baseline}`,
         `Shallow repository: ${value.shallow ? 'yes' : 'no'}`,
-        ...map(value.changes, ({
-          scope,
-          status,
-          from,
-          path,
-        }) => `${scope} ${status} ${isTruthy(from) ? `${from} -> ` : ''}${path ?? '(ignored destination)'}`,
+        ...map(
+          value.changes,
+          ({ scope, status, from, path }) => `${scope} ${status} ${isTruthy(from) ? `${from} -> ` : ''}${path ?? '(ignored destination)'}`,
         ),
       ],
       list: ({ value }) => [
         `Materialized pages: ${value.pages.length}`,
-        ...map(value.pages, ({
-          page,
-          sidecar,
-          claims,
-        }) => `${page}  ${sidecar}  ${claims === null ? '—' : `${claims} claims`}`),
-        ...map(value.issues, (issue) => trim(`Issue: ${issue.code} ${issue.page ?? issue.path ?? ''} ${issue.message ?? ''}`),
-        ),
+        ...map(value.pages, ({ page, sidecar, claims }) => `${page}  ${sidecar}  ${claims === null ? '—' : `${claims} claims`}`),
+        ...map(value.issues, (issue) => trim(`Issue: ${issue.code} ${issue.page ?? issue.path ?? ''} ${issue.message ?? ''}`)),
       ],
       show: ({ value }) => shownPageLines(value),
       update: ({ value }) => [
         `Updated ${value.page}`,
-        ...map(toEntries(summary ?? {}), ([key, ids]) => pipe(
-          ids.length > 0 ? ` (${join(ids, ', ')})` : '',
-          (detail) => `${key}: ${ids.length}${detail}`,
-        ),
+        ...map(toEntries(summary ?? {}), ([key, ids]) =>
+          pipe(ids.length > 0 ? ` (${join(ids, ', ')})` : '', (detail) => `${key}: ${ids.length}${detail}`),
         ),
       ],
       check: ({ value }) => [
-        isTruthy(value.page)
-          ? `Page: ${value.page}`
-          : `Materialized pages checked: ${value.pagesChecked}`,
+        isTruthy(value.page) ? `Page: ${value.page}` : `Materialized pages checked: ${value.pagesChecked}`,
         `Status: ${value.status}`,
         ...map(value.issues, (issue) => {
           const details = [

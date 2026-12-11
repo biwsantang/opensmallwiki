@@ -10,6 +10,6 @@ guide doesn't cover, search through the source code in `node_modules/effect/src`
 
 ## Linting and formatting
 
-- Run `npm run format` for TypeScript layout fixes and JavaScript formatting.
+- Run `npm run format` to format TypeScript and JavaScript with Oxfmt.
 - Before finishing, run `npm run lint -- --deny-warnings --format=agent`
   and `npm run format:check`.

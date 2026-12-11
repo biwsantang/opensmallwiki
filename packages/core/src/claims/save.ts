@@ -15,28 +15,26 @@ import type { SaveFileOperations, SaveInput } from '../types/claims.types.js';
 
 export class SaveFiles extends Context.Service<SaveFiles, SaveFileOperations>()('@opensmallwiki/core/claims/save/SaveFiles') {}
 
-export const liveSaveFiles = Layer.effect(SaveFiles, Effect.gen(function* () {
-  const { open, lstat, remove, rename } = yield* FileSystem.FileSystem;
-  const random = yield* SecureRandom;
-  return {
-    open,
-    lstat,
-    rename,
-    remove,
-    uuid: random.uuidV4(),
-  };
-}));
+export const liveSaveFiles = Layer.effect(
+  SaveFiles,
+  Effect.gen(function* () {
+    const { open, lstat, remove, rename } = yield* FileSystem.FileSystem;
+    const random = yield* SecureRandom;
+    return {
+      open,
+      lstat,
+      rename,
+      remove,
+      uuid: random.uuidV4(),
+    };
+  }),
+);
 
-const uncertainSave = ({
-  input,
-  error,
-}: {
-  input: SaveInput;
-  error: Parameters<typeof originalPlatformError>[0];
-}) => SaveFailure.make({
-  operation: 'commit',
-  cause: input.uncertain(originalPlatformError(error)),
-});
+const uncertainSave = ({ input, error }: { input: SaveInput; error: Parameters<typeof originalPlatformError>[0] }) =>
+  SaveFailure.make({
+    operation: 'commit',
+    cause: input.uncertain(originalPlatformError(error)),
+  });
 
 export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput) {
   const files = yield* SaveFiles;
@@ -47,16 +45,18 @@ export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput) {
 
   let ownsSidecarTemp = false;
 
-  const cleanupBestEffort = Effect.suspend(() => ownsSidecarTemp
-    ? Effect.match(files.remove(sidecarTemp, { force: true, recursive: false }), { onFailure: constVoid, onSuccess: constVoid })
-    : Effect.void,
+  const cleanupBestEffort = Effect.suspend(() =>
+    ownsSidecarTemp
+      ? Effect.match(files.remove(sidecarTemp, { force: true, recursive: false }), { onFailure: constVoid, onSuccess: constVoid })
+      : Effect.void,
   );
 
   const writePage = Effect.gen(function* () {
-    const info = yield* Effect.mapError(files.lstat(input.markdown), (error) => SaveFailure.make({
-      operation: 'stat',
-      cause: originalPlatformError(error),
-    }),
+    const info = yield* Effect.mapError(files.lstat(input.markdown), (error) =>
+      SaveFailure.make({
+        operation: 'stat',
+        cause: originalPlatformError(error),
+      }),
     );
 
     const overwrite = Effect.gen(function* () {
@@ -70,13 +70,14 @@ export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput) {
         Option.isSome(info.ino) &&
         Option.getOrUndefined(opened.ino) === info.ino.value;
 
-      yield* Effect.filterOrFail(Effect.succeed(sameFile), Boolean, () => SaveFailure.make({
-        operation: 'stat',
-        cause: ClaimsError.make({
-          message: 'Page changed before writing',
-          code: 'invalid',
+      yield* Effect.filterOrFail(Effect.succeed(sameFile), Boolean, () =>
+        SaveFailure.make({
+          operation: 'stat',
+          cause: ClaimsError.make({
+            message: 'Page changed before writing',
+            code: 'invalid',
+          }),
         }),
-      }),
       );
       yield* file.truncate(0);
       yield* file.writeAll(input.nextPage);
@@ -88,10 +89,7 @@ export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput) {
       Effect.catchDefect((error) => uncertainSave({ input, error })),
     );
 
-    yield* Effect.mapError(written, (error) => isPlatformError(error)
-      ? uncertainSave({ input, error })
-      : error,
-    );
+    yield* Effect.mapError(written, (error) => (isPlatformError(error) ? uncertainSave({ input, error }) : error));
   });
 
   const save = Effect.gen(function* () {
@@ -104,17 +102,12 @@ export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput) {
       },
     });
 
-    yield* Effect.mapError(stage, ({ cause }) => SaveFailure.make({ operation: 'stage', cause }),
-    );
+    yield* Effect.mapError(stage, ({ cause }) => SaveFailure.make({ operation: 'stage', cause }));
     const markdownChanged = Effect.sync(() => !input.nextPage.equals(input.currentPage));
     yield* Effect.when(writePage, markdownChanged);
-    yield* Effect.mapError(files.rename(sidecarTemp, input.sidecar), (error) => uncertainSave({ input, error }),
-    );
+    yield* Effect.mapError(files.rename(sidecarTemp, input.sidecar), (error) => uncertainSave({ input, error }));
     ownsSidecarTemp = false;
   });
 
-  yield* save.pipe(
-    Effect.ensuring(cleanupBestEffort),
-    Effect.uninterruptible,
-  );
+  yield* save.pipe(Effect.ensuring(cleanupBestEffort), Effect.uninterruptible);
 });

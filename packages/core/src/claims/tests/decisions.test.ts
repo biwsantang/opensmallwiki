@@ -15,10 +15,7 @@ it('preserves decision shape validation including unknown and inherited keys', (
     [{}, true],
     [{ claims: undefined }, true],
     [{ claims: [] }, true],
-    [
-      { claims: [null], confirmedClaimIds: ['one'], retractedClaimIds: [] },
-      true,
-    ],
+    [{ claims: [null], confirmedClaimIds: ['one'], retractedClaimIds: [] }, true],
     [{ claims: 'not an array' }, false],
     [{ claims: null }, false],
     [{ extra: true }, false],

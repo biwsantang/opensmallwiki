@@ -19,9 +19,7 @@ const program = actionEffect({
 
 const actionPlatform = [nodeFileSystem, nodePath, layerDigest] as const;
 
-const services = wikiPages.pipe(
-  Layer.provideMerge(Layer.mergeAll(...actionPlatform)),
-);
+const services = wikiPages.pipe(Layer.provideMerge(Layer.mergeAll(...actionPlatform)));
 
 await using runtime = ManagedRuntime.make(services);
 process.exitCode = await runtime.runPromise(program);

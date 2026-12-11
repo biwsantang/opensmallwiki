@@ -52,9 +52,7 @@ export interface Sidecar {
   verification?: Verification;
 }
 
-export type ClaimsIssue =
-  | EvidenceIssue
-  | { code: 'sidecar_missing' | 'page_changed' };
+export type ClaimsIssue = EvidenceIssue | { code: 'sidecar_missing' | 'page_changed' };
 
 export interface ClaimsPageTarget {
   root: string;
@@ -81,9 +79,6 @@ export interface SaveInput {
   uncertain: (error: ReturnType<typeof originalPlatformError>) => Error;
 }
 
-export interface SaveFileOperations extends Pick<
-  FileSystem,
-  'open' | 'lstat' | 'remove' | 'rename'
-> {
+export interface SaveFileOperations extends Pick<FileSystem, 'open' | 'lstat' | 'remove' | 'rename'> {
   uuid: Effect<string>;
 }

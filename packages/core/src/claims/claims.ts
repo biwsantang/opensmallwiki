@@ -7,10 +7,7 @@ import * as Match from 'effect/Match';
 import * as Path from 'effect/Path';
 import { evidenceIssuesEffect, safePathEffect } from '../evidence/evidence.js';
 import { createEvidenceAdapter } from '../evidence/resolver.js';
-import {
-  parsePackageVersion,
-  serializeIndentedJsonText,
-} from '../shared/json.js';
+import { parsePackageVersion, serializeIndentedJsonText } from '../shared/json.js';
 import { sha256Hex } from '../shared/sha256.js';
 import { PackageVersionError } from './claims.errors.js';
 import { applyDecisionsEffect, validateDecisionsEffect } from './decisions.js';
@@ -41,27 +38,24 @@ export const checkEffect = Effect.fn('checkClaims')(function* (target: ClaimsTyp
 
   const issues: ClaimsTypes.ClaimsIssue[] = yield* Match.value(sidecar).pipe(
     Match.when(null, () => Effect.succeed([{ code: 'sidecar_missing' as const }])),
-    Match.orElse((current) => Effect.gen(function* () {
-      const evidenceIssues = yield* evidenceIssuesEffect({
-        root: paths.root,
-        claims: current.claims,
-      });
+    Match.orElse((current) =>
+      Effect.gen(function* () {
+        const evidenceIssues = yield* evidenceIssuesEffect({
+          root: paths.root,
+          claims: current.claims,
+        });
 
-      const pageBytes = yield* fs.readFile(paths.markdown);
-      const digest = yield* sha256Hex({ value: pageBytes });
-      return `sha256:${digest}` === current.pageVersion
-        ? evidenceIssues
-        : prepend(evidenceIssues, { code: 'page_changed' as const });
-    })),
+        const pageBytes = yield* fs.readFile(paths.markdown);
+        const digest = yield* sha256Hex({ value: pageBytes });
+        return `sha256:${digest}` === current.pageVersion ? evidenceIssues : prepend(evidenceIssues, { code: 'page_changed' as const });
+      }),
+    ),
   );
 
   return { page, status: issues.length === 0 ? 'ok' : 'issues', issues };
 });
 
-export const updateEffect = Effect.fn('updateClaims')(function* <
-  ProjectionError,
-  ProjectionServices,
->({
+export const updateEffect = Effect.fn('updateClaims')(function* <ProjectionError, ProjectionServices>({
   root,
   page,
   decisions,
@@ -82,37 +76,31 @@ export const updateEffect = Effect.fn('updateClaims')(function* <
     input: validated,
   });
 
-  const packagePath = yield* Effect.mapError(
-    path.fromFileUrl(update.packageJsonUrl),
-    (error) => PackageVersionError.make({ cause: error.cause }),
+  const packagePath = yield* Effect.mapError(path.fromFileUrl(update.packageJsonUrl), (error) =>
+    PackageVersionError.make({ cause: error.cause }),
   );
 
   const packageJson = yield* fs.readFileString(packagePath);
 
-  const packageVersion = yield* Effect.mapError(
-    parsePackageVersion({ text: packageJson }),
-    ({ cause }) => PackageVersionError.make({ cause }),
+  const packageVersion = yield* Effect.mapError(parsePackageVersion({ text: packageJson }), ({ cause }) =>
+    PackageVersionError.make({ cause }),
   );
 
   const verification = yield* matchBoolean(claims.length > 0, {
     onFalse: () => Effect.undefined,
-    onTrue: () => Effect.gen(function* () {
-      return {
-        by: `opensmallwiki/${String(packageVersion)}`,
-        at: yield* Effect.map(DateTime.now, DateTime.formatIso),
-      };
-    }),
+    onTrue: () =>
+      Effect.gen(function* () {
+        return {
+          by: `opensmallwiki/${String(packageVersion)}`,
+          at: yield* Effect.map(DateTime.now, DateTime.formatIso),
+        };
+      }),
   });
 
   const value = yield* fs.readFile(paths.markdown);
   const currentPage = Buffer.from(value);
 
-  const nextPage = yield* update.projectMetadata(
-    currentPage,
-    page,
-    claims,
-    verification,
-  );
+  const nextPage = yield* update.projectMetadata(currentPage, page, claims, verification);
 
   const digest = yield* sha256Hex({ value: nextPage });
 
@@ -122,8 +110,7 @@ export const updateEffect = Effect.fn('updateClaims')(function* <
     claims,
   };
 
-  const sidecar =
-    verification === undefined ? fields : { ...fields, verification };
+  const sidecar = verification === undefined ? fields : { ...fields, verification };
 
   yield* fs.makeDirectory(path.dirname(paths.sidecar), { recursive: true });
   yield* safePathEffect({

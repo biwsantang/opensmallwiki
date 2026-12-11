@@ -10,11 +10,7 @@ import { endsWith, includes, slice, split, startsWith } from 'effect/String';
 import { EvidenceRepository, safePathEffect } from '../evidence/evidence.js';
 import { decodeJsonEffect } from '../shared/json.js';
 import { errorMessage, nullIfNotFound } from '../shared/platform-error.js';
-import {
-  claimText,
-  hasOnlyKeys,
-  isStructuralPage,
-} from '../shared/validation.js';
+import { claimText, hasOnlyKeys, isStructuralPage } from '../shared/validation.js';
 import { SidecarValidationError } from './claims.errors.js';
 import type { ClaimsPageTarget, Sidecar } from '../types/claims.types.js';
 import type { NonEmptyArray } from 'effect/Array';
@@ -30,24 +26,27 @@ const hasVerificationKeys = hasOnlyKeys({ allowed: ['by', 'at'] });
 const hasClaimKeys = hasOnlyKeys({ allowed: ['id', 'statement', 'evidence'] });
 const hasEvidenceKeys = hasOnlyKeys({ allowed: ['resource', 'version'] });
 
-const decodeSidecarEnvelope = Schema.decodeUnknownEffect(Schema.declare((candidate): candidate is Sidecar => hasSidecarKeys(candidate) &&
+const decodeSidecarEnvelope = Schema.decodeUnknownEffect(
+  Schema.declare(
+    (candidate): candidate is Sidecar =>
+      hasSidecarKeys(candidate) &&
       candidate.schemaVersion === 1 &&
       isString(candidate.pageVersion) &&
       /^sha256:[a-f0-9]{64}$/u.test(candidate.pageVersion) &&
-      isArray(candidate.claims)));
+      isArray(candidate.claims),
+  ),
+);
 
 export const validateSidecar = Effect.fn('validateSidecar')(
   decodeSidecarEnvelope,
-  Effect.mapError(() => SidecarValidationError.make({ message: 'Invalid sidecar' }),
-  ),
+  Effect.mapError(() => SidecarValidationError.make({ message: 'Invalid sidecar' })),
   Effect.flatMap((sidecar) => {
     const validated = Result.gen(function* () {
       yield* Result.filterOrFail(
         Result.succeed(sidecar),
-        (candidate) => candidate.verification === undefined ||
-          (hasVerificationKeys(candidate.verification) &&
-            claimText(candidate.verification.by) &&
-            claimText(candidate.verification.at)),
+        (candidate) =>
+          candidate.verification === undefined ||
+          (hasVerificationKeys(candidate.verification) && claimText(candidate.verification.by) && claimText(candidate.verification.at)),
         () => SidecarValidationError.make({ message: 'Invalid verification' }),
       );
 
@@ -56,15 +55,17 @@ export const validateSidecar = Effect.fn('validateSidecar')(
       for (const claim of sidecar.claims) {
         yield* Result.filterOrFail(
           Result.succeed(claim),
-          (candidate) => hasClaimKeys(candidate) &&
+          (candidate) =>
+            hasClaimKeys(candidate) &&
             claimText(candidate.id) &&
             !ids.has(candidate.id) &&
             claimText(candidate.statement) &&
             isArray(candidate.evidence) &&
             candidate.evidence.length > 0,
-          () => SidecarValidationError.make({
-            message: 'Invalid or duplicate Claim',
-          }),
+          () =>
+            SidecarValidationError.make({
+              message: 'Invalid or duplicate Claim',
+            }),
         );
         ids.add(claim.id);
         const resources = new Set<string>();
@@ -72,13 +73,15 @@ export const validateSidecar = Effect.fn('validateSidecar')(
         for (const item of claim.evidence) {
           yield* Result.filterOrFail(
             Result.succeed(item),
-            (candidate) => hasEvidenceKeys(candidate) &&
+            (candidate) =>
+              hasEvidenceKeys(candidate) &&
               claimText(candidate.resource) &&
               claimText(candidate.version) &&
               !resources.has(candidate.resource),
-            () => SidecarValidationError.make({
-              message: 'Invalid or duplicate evidence',
-            }),
+            () =>
+              SidecarValidationError.make({
+                message: 'Invalid or duplicate evidence',
+              }),
           );
           resources.add(item.resource);
         }
@@ -100,9 +103,7 @@ export const pagePartsEffect = Effect.fn('pageParts')(function* ({
 
   const validPage = yield* Effect.succeed(page).pipe(
     Effect.filterOrFail(
-      (value) => isString(value) &&
-        startsWith(value, '/openwiki/') &&
-        endsWith(value, '.md'),
+      (value) => isString(value) && startsWith(value, '/openwiki/') && endsWith(value, '.md'),
       () => adapter.error('Page must be an /openwiki/... .md path'),
     ),
   );
@@ -122,10 +123,7 @@ export const pagePartsEffect = Effect.fn('pageParts')(function* ({
   );
 });
 
-export const locationEffect = Effect.fn('claimsLocation')(function* ({
-  root: rootInput,
-  page,
-}: ClaimsPageTarget) {
+export const locationEffect = Effect.fn('claimsLocation')(function* ({ root: rootInput, page }: ClaimsPageTarget) {
   const adapter = yield* EvidenceRepository;
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
@@ -146,51 +144,33 @@ export const locationEffect = Effect.fn('claimsLocation')(function* ({
 
   const sidecar = yield* safePathEffect({
     root,
-    parts: [
-      'openwiki',
-      '.claims',
-      ...initNonEmpty(parts),
-      `${slice(filename, 0, -3)}.json`,
-    ],
+    parts: ['openwiki', '.claims', ...initNonEmpty(parts), `${slice(filename, 0, -3)}.json`],
     allowMissing: true,
   });
 
   return { root, markdown, sidecar, parts };
 });
 
-export const readSidecarEffect = Effect.fn('readClaimsSidecar')(function* ({
-  path,
-}: {
-  path: string;
-}) {
+export const readSidecarEffect = Effect.fn('readClaimsSidecar')(function* ({ path }: { path: string }) {
   const adapter = yield* EvidenceRepository;
   const fs = yield* FileSystem.FileSystem;
 
-  const cannotRead = flow(errorMessage, (message) => adapter.error(`Cannot read sidecar: ${message}`),
-  );
+  const cannotRead = flow(errorMessage, (message) => adapter.error(`Cannot read sidecar: ${message}`));
 
-  const readIfPresent = <A>(operation: Effect.Effect<A, PlatformError>) => operation.pipe(
-    nullIfNotFound,
-    Effect.mapError(cannotRead),
-  );
+  const readIfPresent = <A>(operation: Effect.Effect<A, PlatformError>) => operation.pipe(nullIfNotFound, Effect.mapError(cannotRead));
 
   const decode = Effect.fnUntraced(function* (bytes: Uint8Array) {
-    const parsed = yield* decodeJsonEffect({ input: bytes }).pipe(
-      Effect.mapError(({ cause }) => cannotRead(cause)),
-    );
+    const parsed = yield* decodeJsonEffect({ input: bytes }).pipe(Effect.mapError(({ cause }) => cannotRead(cause)));
 
-    return yield* validateSidecar(parsed).pipe(
-      Effect.mapError((error) => adapter.error(error.message)),
-    );
+    return yield* validateSidecar(parsed).pipe(Effect.mapError((error) => adapter.error(error.message)));
   });
 
   return yield* readIfPresent(fs.lstat(path)).pipe(
-    Effect.filterOrFail((entry) => entry === null || entry.type === 'File', () => adapter.error('Sidecar must be a regular file')),
-    Effect.flatMap((entry) => entry === null
-      ? Effect.succeed(null)
-      : readIfPresent(fs.readFile(path)),
+    Effect.filterOrFail(
+      (entry) => entry === null || entry.type === 'File',
+      () => adapter.error('Sidecar must be a regular file'),
     ),
-    Effect.flatMap((bytes) => bytes === null ? Effect.succeed(null) : decode(bytes),
-    ),
+    Effect.flatMap((entry) => (entry === null ? Effect.succeed(null) : readIfPresent(fs.readFile(path)))),
+    Effect.flatMap((bytes) => (bytes === null ? Effect.succeed(null) : decode(bytes))),
   );
 });

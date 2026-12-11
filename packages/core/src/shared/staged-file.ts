@@ -4,10 +4,7 @@ import { Literals, TaggedError, Unknown } from 'effect/Schema';
 import { originalPlatformError } from './platform-error.js';
 import type { FileSystem } from 'effect/FileSystem';
 
-class StagedFileError extends TaggedError<
-  StagedFileError,
-  { readonly brand: unique symbol }
->()('StagedFileError', {
+class StagedFileError extends TaggedError<StagedFileError, { readonly brand: unique symbol }>()('StagedFileError', {
   operation: Literals(['open', 'write', 'close']),
   cause: Unknown,
 }) {}
@@ -28,15 +25,16 @@ export const writeStagedFile = Effect.fn('writeStagedFile')(function* ({
   onOpen: () => void;
 }) {
   const write = Effect.gen(function* () {
-    const file = yield* Effect.mapError(files.open(path, { flag: 'wx', mode }), (error) => StagedFileError.make({
-      operation: 'open',
-      cause: originalPlatformError(error),
-    }));
+    const file = yield* Effect.mapError(files.open(path, { flag: 'wx', mode }), (error) =>
+      StagedFileError.make({
+        operation: 'open',
+        cause: originalPlatformError(error),
+      }),
+    );
 
     onOpen();
-    yield* Effect.mapError(
-      file.writeAll(isString(content) ? utf8.encode(content) : content),
-      (error) => StagedFileError.make({
+    yield* Effect.mapError(file.writeAll(isString(content) ? utf8.encode(content) : content), (error) =>
+      StagedFileError.make({
         operation: 'write',
         cause: originalPlatformError(error),
       }),
@@ -46,10 +44,11 @@ export const writeStagedFile = Effect.fn('writeStagedFile')(function* ({
   const written = yield* write.pipe(
     Effect.exit,
     Effect.scoped,
-    Effect.catchDefect((error) => StagedFileError.make({
-      operation: 'close',
-      cause: originalPlatformError(error),
-    }),
+    Effect.catchDefect((error) =>
+      StagedFileError.make({
+        operation: 'close',
+        cause: originalPlatformError(error),
+      }),
     ),
   );
 

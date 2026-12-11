@@ -232,8 +232,8 @@ OPENCODE_TEST_EFFECT_PATCH=1 node --test tests/packaging/lint.test.js
 ```
 
 Run `npm run check` for type-aware Oxlint with the Arch preset and its Effect
-recipe, plus formatting checks. `npm run format` applies Arch's layout rules to
-TypeScript and Oxfmt to JavaScript and build scripts. Use
+recipe, plus Oxfmt checks. `npm run format` formats TypeScript, JavaScript, and
+build scripts with Oxfmt. Use
 `npm run knip` for unused files, exports and
 dependencies, and `npm run typecheck` for strict TypeScript. The TypeScript
 project includes workspace source and `tests/support/**/*.ts`; the lint command
