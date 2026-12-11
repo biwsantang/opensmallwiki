@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { update } from "../support/cli.js"
 import { snapshot } from "../support/snapshot-tree.js"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 
 test(
   "Action reports only materialized pages in a shallow partial sparse checkout",
@@ -14,7 +14,7 @@ test(
     timeout: 30_000,
   },
   async (t) => {
-    const root = await makeTestDirectory("claims-partial-")
+    const root = await makeTestDirectory({ prefix: "claims-partial-" })
     t.after(() => rm(root, { recursive: true, force: true }))
     const source = join(root, "source"),
       sparse = join(root, "sparse"),

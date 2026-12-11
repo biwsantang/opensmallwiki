@@ -1,4 +1,4 @@
-import { Match } from "effect"
+import { Match, pipe } from "effect"
 import { flatMap, join, map } from "effect/Array"
 import { isTruthy } from "effect/Predicate"
 import { toEntries } from "effect/Record"
@@ -24,7 +24,13 @@ Options:
   --help          Show help
   --version       Show version`
 
-export function formatOutput(output: CommandResult, summary?: Summary): string {
+export function formatOutput({
+  output,
+  summary,
+}: {
+  output: CommandResult
+  summary?: Summary | undefined
+}): string {
   const lines = Match.value(output).pipe(
     Match.discriminatorsExhaustive("command")({
       init: ({ value }) => [
@@ -35,10 +41,13 @@ export function formatOutput(output: CommandResult, summary?: Summary): string {
       changes: ({ value }) => [
         `Baseline: ${value.baseline}`,
         `Shallow repository: ${value.shallow ? "yes" : "no"}`,
-        ...map(value.changes, ({ scope, status, from, path }) => {
-          const source = isTruthy(from) ? `${from} -> ` : ""
-          return `${scope} ${status} ${source}${path ?? "(ignored destination)"}`
-        }),
+        ...map(value.changes, ({ scope, status, from, path }) =>
+          pipe(
+            isTruthy(from) ? `${from} -> ` : "",
+            (source) =>
+              `${scope} ${status} ${source}${path ?? "(ignored destination)"}`,
+          ),
+        ),
       ],
       list: ({ value }) => [
         `Materialized pages: ${value.pages.length}`,
@@ -70,10 +79,12 @@ export function formatOutput(output: CommandResult, summary?: Summary): string {
             ],
       update: ({ value }) => [
         `Updated ${value.page}`,
-        ...map(toEntries(summary ?? {}), ([key, ids]) => {
-          const detail = ids.length > 0 ? ` (${join(ids, ", ")})` : ""
-          return `${key}: ${ids.length}${detail}`
-        }),
+        ...map(toEntries(summary ?? {}), ([key, ids]) =>
+          pipe(
+            ids.length > 0 ? ` (${join(ids, ", ")})` : "",
+            (detail) => `${key}: ${ids.length}${detail}`,
+          ),
+        ),
       ],
       check: ({ value }) => [
         isTruthy(value.page)
@@ -81,12 +92,14 @@ export function formatOutput(output: CommandResult, summary?: Summary): string {
           : `Materialized pages checked: ${value.pagesChecked}`,
         `Status: ${value.status}`,
         ...map(value.issues, (issue) => {
-          const page = isTruthy(issue.page) ? ` ${issue.page}` : ""
-          const claim = isTruthy(issue.claimId) ? ` claim=${issue.claimId}` : ""
-          const resource = isTruthy(issue.resource) ? ` ${issue.resource}` : ""
-          const message = isTruthy(issue.message) ? `: ${issue.message}` : ""
-          const path = isTruthy(issue.path) ? ` ${issue.path}` : ""
-          return `- ${issue.code}${page}${claim}${resource}${message}${path}`
+          const details = [
+            isTruthy(issue.page) ? ` ${issue.page}` : "",
+            isTruthy(issue.claimId) ? ` claim=${issue.claimId}` : "",
+            isTruthy(issue.resource) ? ` ${issue.resource}` : "",
+            isTruthy(issue.message) ? `: ${issue.message}` : "",
+            isTruthy(issue.path) ? ` ${issue.path}` : "",
+          ]
+          return `- ${issue.code}${join(details, "")}`
         }),
       ],
     }),

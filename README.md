@@ -272,15 +272,18 @@ CLI and Action from the TypeScript entry points. The generated entry points shar
 runtime chunks; `dist/manifest.json` records their content hashes. A
 build refuses to overwrite a modified or unrecognized generated file and removes
 only obsolete files matching the previous manifest. The Effect and platform
-packages share the MIT license included beside the generated files; the build
-checks that any bundled dependency is covered by it. The metadata module uses
-the bundled `yaml` runtime dependency. CI also checks workflow files with
+packages share an MIT license; the CLI bundles the ISC-licensed YAML parser.
+The Action bundles `@actions/github` and ships its dependency license notices
+in `dist/LICENSE.github`.
+The build verifies that the corresponding license files ship beside the
+generated files. CI also checks workflow files with
 actionlint. The Effect lint rules and their limitations are described
 in [Architecture](docs/architecture.md#effect-boundaries-and-lint).
 
 TypeScript entry points compose the shared operations and the pinned OpenWiki
-resolver. YAML-backed metadata is loaded only when updating a page, so the
-read-only Action can run directly from a checkout without installing dependencies.
+resolver. YAML-backed metadata is statically imported by the CLI's update
+module. The read-only Action uses a separate Claims reader, so its bundle can
+run directly from a checkout without installing dependencies.
 
 The round-trip fixture includes the complete OpenWiki v0.9.0 quickstart page,
 its Claims sidecar and referenced files from the pinned upstream commit. Three

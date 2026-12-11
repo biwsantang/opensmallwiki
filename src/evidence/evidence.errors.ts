@@ -1,3 +1,5 @@
+import { Match } from "effect"
+import { identity } from "effect/Function"
 import { TaggedError, Unknown } from "effect/Schema"
 
 export class EvidenceExternalError extends TaggedError<
@@ -5,6 +7,7 @@ export class EvidenceExternalError extends TaggedError<
   { readonly brand: unique symbol }
 >()("EvidenceExternalError", { cause: Unknown }) {}
 
-export const isEvidenceExternalError = (
-  error: unknown,
-): error is EvidenceExternalError => error instanceof EvidenceExternalError
+export const unwrapEvidenceFailure = Match.type().pipe(
+  Match.when(Match.instanceOf(EvidenceExternalError), ({ cause }) => cause),
+  Match.orElse(identity),
+)

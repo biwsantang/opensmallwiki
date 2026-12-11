@@ -1,3 +1,5 @@
+import { layerDigest } from "@effect/platform-node/NodeCrypto"
+import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem"
 import { layer as nodePath } from "@effect/platform-node/NodePath"
 import { assert, it } from "@effect/vitest"
 import {
@@ -15,11 +17,15 @@ import {
 import { hasProperty } from "effect/Predicate"
 import { scopedTestDirectory } from "../../../tests/support/effect-test-directory.js"
 import { fileInfo } from "../../../tests/support/file-info.js"
-import { nodeFiles } from "../../effect/node-files.js"
-import { listWikiProgram } from "../operations.js"
+import { ClaimsOperationFailure } from "../../claims/claims.errors.js"
+import { listWikiProgram, wikiPages } from "../operations.js"
 import { checkWikiEffect, listWikiEffect, WikiPages } from "../wiki.js"
 
 const directoryOptions = { prefix: "effect-wiki-" }
+const wikiTestPlatform = [nodeFileSystem, nodePath, layerDigest] as const
+const wikiTestServices = wikiPages.pipe(
+  Layer.provideMerge(Layer.mergeAll(...wikiTestPlatform)),
+)
 
 it.effect(
   "discovers through an injected filesystem without following links",
@@ -70,7 +76,7 @@ it.effect(
             check: () => Effect.succeed({ issues: [] }),
           }),
         )
-        const report = yield* checkWikiEffect(root).pipe(
+        const report = yield* checkWikiEffect({ rootInput: root }).pipe(
           Effect.provide(reader),
           Effect.provideService(FileSystem.FileSystem, fs),
         )
@@ -103,7 +109,7 @@ it.effect(
               : Effect.fail(denied),
         })
         const failure = yield* Effect.flip(
-          checkWikiEffect(root).pipe(
+          checkWikiEffect({ rootInput: root }).pipe(
             Effect.provide(reader),
             Effect.provideService(FileSystem.FileSystem, failingFs),
           ),
@@ -118,13 +124,15 @@ it.effect("preserves underlying Node errors at the delivery boundary", () =>
   Effect.provide(
     Effect.gen(function* () {
       const { root } = yield* scopedTestDirectory(directoryOptions)
-      const error = yield* Effect.flip(listWikiProgram(root))
+      const failure = yield* Effect.flip(listWikiProgram({ root }))
+      assert.strictEqual(failure.operation, "list")
+      const error = failure.cause
       assert.ok(error instanceof Error)
       assert.ok(hasProperty(error, "code"))
       assert.strictEqual(error.code, "ENOENT")
       assert.match(error.message, /ENOENT.*openwiki/u)
     }),
-    nodeFiles,
+    wikiTestServices,
   ),
 )
 
@@ -140,6 +148,7 @@ it.effect("uses an injected page service and retains per-page errors", () =>
       yield* fs.writeFileString(join(wiki, "index.md"), "# Index\n")
       yield* fs.writeFileString(join(wiki, ".claims"), "not a directory")
       let messageReads = 0
+      // oxlint-disable-next-line arch/code-constructor -- The reader distinguishes a native Error accessor from a plain message object.
       const readError = new Error()
       Object.defineProperty(readError, "message", {
         get() {
@@ -147,6 +156,8 @@ it.effect("uses an injected page service and retains per-page errors", () =>
           return "invalid sidecar"
         },
       })
+      // oxlint-disable-next-line arch/code-constructor -- Retain the native Error vs primitive distinction when checking pages.
+      const checkError = new Error("cannot check")
       const reader = Layer.succeed(
         WikiPages,
         WikiPages.of({
@@ -154,9 +165,12 @@ it.effect("uses an injected page service and retains per-page errors", () =>
             String.endsWith(page, "a.md")
               ? Effect.succeed({ sidecar: { claims: ["one"] } })
               : Effect.fail(
-                  String.endsWith(page, "b.md")
-                    ? readError
-                    : { message: "not an Error" },
+                  ClaimsOperationFailure.make({
+                    operation: "show",
+                    cause: String.endsWith(page, "b.md")
+                      ? readError
+                      : { message: "not an Error" },
+                  }),
                 ),
           check: (_root, page) =>
             String.endsWith(page, "a.md")
@@ -164,13 +178,19 @@ it.effect("uses an injected page service and retains per-page errors", () =>
                   issues: [{ code: "evidence_changed", claimId: "one" }],
                 })
               : Effect.fail(
-                  String.endsWith(page, "b.md")
-                    ? new Error("cannot check")
-                    : "not an Error",
+                  ClaimsOperationFailure.make({
+                    operation: "check",
+                    cause: String.endsWith(page, "b.md")
+                      ? checkError
+                      : "not an Error",
+                  }),
                 ),
         }),
       )
-      const list = yield* Effect.provide(listWikiEffect(root), reader)
+      const list = yield* Effect.provide(
+        listWikiEffect({ rootInput: root }),
+        reader,
+      )
       assert.deepStrictEqual(list.pages, [
         { page: "/openwiki/a.md", sidecar: "present", claims: 1 },
         { page: "/openwiki/b.md", sidecar: "invalid", claims: null },
@@ -186,7 +206,10 @@ it.effect("uses an injected page service and retains per-page errors", () =>
         { code: "page_read_error", page: "/openwiki/c.md", message: undefined },
       ])
       assert.strictEqual(messageReads, 1)
-      const report = yield* Effect.provide(checkWikiEffect(root), reader)
+      const report = yield* Effect.provide(
+        checkWikiEffect({ rootInput: root }),
+        reader,
+      )
       assert.strictEqual(report.status, "issues")
       assert.strictEqual(report.pagesChecked, 3)
       assert.deepStrictEqual(report.issues, [
@@ -203,6 +226,7 @@ it.effect("uses an injected page service and retains per-page errors", () =>
           message: undefined,
         },
       ])
+      // oxlint-disable-next-line arch/code-constructor -- A raw reader defect must not turn into a report finding.
       const defect = new Error("reader defect")
       const defectiveReader = Layer.succeed(
         WikiPages,
@@ -212,8 +236,8 @@ it.effect("uses an injected page service and retains per-page errors", () =>
         }),
       )
       for (const program of [
-        listWikiEffect(root).pipe(Effect.asVoid),
-        checkWikiEffect(root).pipe(Effect.asVoid),
+        listWikiEffect({ rootInput: root }).pipe(Effect.asVoid),
+        checkWikiEffect({ rootInput: root }).pipe(Effect.asVoid),
       ]) {
         const exit = yield* program.pipe(
           Effect.provide(defectiveReader),
@@ -225,6 +249,6 @@ it.effect("uses an injected page service and retains per-page errors", () =>
         assert.strictEqual(found.success, defect)
       }
     }),
-    nodeFiles,
+    Layer.merge(nodeFileSystem, nodePath),
   ),
 )

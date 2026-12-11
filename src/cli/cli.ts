@@ -1,50 +1,56 @@
-import { Effect, Match, Result } from "effect"
+import { Effect, Match } from "effect"
 import { contains } from "effect/Array"
-import { isNullish, isTruthy } from "effect/Predicate"
-import { parseJsonEffect } from "../shared/json.js"
-import { readProperty } from "../shared/property.js"
+import { match as matchBoolean } from "effect/Boolean"
+import { constVoid } from "effect/Function"
+import { hasProperty, isTruthy } from "effect/Predicate"
+import { decodeJsonEffect, serializeJsonText } from "../shared/json.js"
+import { formatPropertyValue, readProperty } from "../shared/property.js"
 import { decodeUtf8 } from "../shared/utf8.js"
 import { parseArguments } from "./arguments.js"
-import { CliInputLimitError } from "./cli.errors.js"
+import { CliCommandFailure, CliInputLimitError } from "./cli.errors.js"
 import { formatOutput, usage } from "./output.js"
+import type { JsonParseFailure } from "../shared/json.js"
 import type {
   CliOutputWriter,
   CliServices,
   CommandExecution,
   CommandResult,
   Parsed,
+  StdinIterator,
   Summary,
 } from "../types/cli.types.js"
+import type { CliArgumentError } from "./cli.errors.js"
 
 export type { CliServices } from "../types/cli.types.js"
 export { parseArguments } from "./arguments.js"
 export { formatOutput } from "./output.js"
 
-function reportFailure({
-  error,
+const reportFailure = Effect.fn("reportCliFailure")(function* ({
+  failure,
   jsonMode,
   output,
 }: {
-  error: unknown
+  failure: CliArgumentError | CliCommandFailure | JsonParseFailure
   jsonMode: boolean
   output: Pick<CliOutputWriter<never>, "stderr">
 }) {
+  const error = failure._tag === "CliArgumentError" ? failure : failure.cause
   const message =
-    (isNullish(error)
-      ? undefined
-      : readProperty({ source: error, key: "message" })) ?? String(error)
-  const readCode = () =>
-    isNullish(error) ? undefined : readProperty({ source: error, key: "code" })
-  output.stderr(
-    jsonMode
-      ? JSON.stringify({ error: message, code: readCode() ?? "error" })
-      : `Error: ${message}`,
-  )
+    readProperty({ source: error, key: "message" }) ?? String(error)
+  const diagnostic = jsonMode
+    ? yield* Effect.orDie(
+        serializeJsonText({
+          error: message,
+          code: readProperty({ source: error, key: "code" }) ?? "error",
+        }),
+      )
+    : `Error: ${formatPropertyValue(message)}`
+  output.stderr(diagnostic)
 
-  return readCode() === "uncertain" ? 3 : 1
-}
+  return readProperty({ source: error, key: "code" }) === "uncertain" ? 3 : 1
+})
 
-function writeCommandResult({
+const writeCommandResult = Effect.fn("writeCommandResult")(function* ({
   execution,
   jsonMode,
   output,
@@ -53,86 +59,154 @@ function writeCommandResult({
   jsonMode: boolean
   output: CliOutputWriter<never>
 }) {
-  const printed = Result.try(() =>
-    output.stdout(
-      jsonMode
-        ? JSON.stringify(execution.result)
-        : formatOutput(execution.output, execution.summary),
-    ),
+  const printed = Effect.gen(function* () {
+    const json = jsonMode
+      ? yield* serializeJsonText(execution.result)
+      : undefined
+    yield* Effect.try({
+      try: () => output.stdout(json ?? formatOutput(execution)),
+      catch: (cause) => CliCommandFailure.make({ source: "output", cause }),
+    })
+  })
+  const writeResult = Effect.catchTag(printed, "SchemaError", (cause) =>
+    Effect.fail(CliCommandFailure.make({ source: "output", cause })),
   )
-  return Result.match(printed, {
-    onSuccess: () => execution.exitCode,
-    onFailure: (error) => reportFailure({ error, jsonMode, output }),
+  return yield* Effect.matchEffect(writeResult, {
+    onSuccess: () => Effect.succeed(execution.exitCode),
+    onFailure: (failure) => reportFailure({ failure, jsonMode, output }),
   })
-}
+})
 
-function readUpdateInput(services: Pick<CliServices, "stdin">) {
-  return Effect.tryPromise({
-    try: async () => {
-      const chunks: Array<Uint8Array> = []
-      let size = 0
-      for await (const chunk of services.stdin) {
-        size += chunk.length
-        if (size > 1024 * 1024) {
-          throw CliInputLimitError.make({ message: "Input exceeds 1 MiB" })
-        }
-        chunks.push(chunk)
+const inputFailure = ({ cause }: Pick<CliCommandFailure, "cause">) =>
+  CliCommandFailure.make({ source: "stdin", cause })
+
+const functionMethods: {
+  bind: (
+    this: StdinIterator["next"],
+    iterator: StdinIterator,
+  ) => () => Promise<IteratorResult<Uint8Array, void>>
+} = Function.prototype
+
+const iteratorDone = (
+  result: IteratorResult<Uint8Array, void>,
+): result is IteratorReturnResult<void> => isTruthy(result.done)
+
+const readUpdateInput = Effect.fn("readWikiUpdateStdin")(function* ({
+  stdin,
+}: Pick<CliServices<never>, "stdin">) {
+  const { iterator, next } = yield* Effect.try({
+    try: () => {
+      const input: StdinIterator = stdin[Symbol.asyncIterator]()
+      return {
+        iterator: input,
+        next: functionMethods.bind.call(input.next, input),
       }
-
-      return decodeUtf8({ bytes: Buffer.concat(chunks), bom: "preserve" })
     },
-    catch: (error) => error,
+    catch: (cause) => inputFailure({ cause }),
   })
-}
+  const pull = Effect.tryPromise({
+    try: () =>
+      Promise.resolve(next()).then((result) =>
+        iteratorDone(result) ? undefined : { chunk: result.value },
+      ),
+    catch: (cause) => inputFailure({ cause }),
+  })
+  const closeInput = Effect.tryPromise({
+    try: () => Promise.resolve(iterator.return?.()),
+    catch: (cause) => inputFailure({ cause }),
+  })
 
-export const executeCommand = Effect.fn("executeWikiCommand")(function* (
-  parsed: Extract<Parsed, { kind: "command" }>,
-  services: CliServices,
-) {
+  const chunks: Array<Uint8Array> = []
+  let size = 0
+  let item = yield* pull
+  while (item !== undefined) {
+    const { chunk } = item
+    const bytesRead = size
+    const appendChunk = Effect.try({
+      try: () => {
+        const nextSize = bytesRead + chunk.length
+        return matchBoolean(nextSize > 1024 * 1024, {
+          onTrue: () => {
+            throw CliInputLimitError.make({ message: "Input exceeds 1 MiB" })
+          },
+          onFalse: () => {
+            chunks.push(chunk)
+            return nextSize
+          },
+        })
+      },
+      catch: (cause) => inputFailure({ cause }),
+    })
+    size = yield* Effect.tapError(appendChunk, () =>
+      Effect.match(closeInput, { onFailure: constVoid, onSuccess: constVoid }),
+    )
+    item = yield* pull
+  }
+
+  return yield* Effect.try({
+    try: () => decodeUtf8({ bytes: Buffer.concat(chunks), bom: "preserve" }),
+    catch: (cause) => inputFailure({ cause }),
+  })
+})
+
+const dispatchCommand = Effect.fn("dispatchWikiCommand")(function* <E, R>({
+  parsed,
+  services,
+  mapServiceFailure,
+}: {
+  parsed: Extract<Parsed, { kind: "command" }>
+  services: CliServices<E, R>
+  mapServiceFailure?: (error: E) => CliCommandFailure
+}) {
   const { command, opts, positional } = parsed
   const root = opts["--root"] ?? services.cwd
   const page = opts["--page"] ?? ""
+  const serviceFailure =
+    mapServiceFailure ??
+    ((cause: E) => CliCommandFailure.make({ source: "service", cause }))
+
   const dispatched: { output: CommandResult; summary?: Summary } =
     yield* Match.value(command).pipe(
       Match.when("init", (kind) =>
-        Effect.map(services.init(positional[0] ?? "."), (value) => ({
-          output: { command: kind, value },
-        })),
+        Effect.mapBoth(services.init(positional[0] ?? "."), {
+          onFailure: serviceFailure,
+          onSuccess: (value) => ({ output: { command: kind, value } }),
+        }),
       ),
       Match.when("changes", (kind) =>
-        Effect.map(services.changes(root, opts["--since"] ?? ""), (value) => ({
-          output: { command: kind, value },
-        })),
+        Effect.mapBoth(services.changes(root, opts["--since"] ?? ""), {
+          onFailure: serviceFailure,
+          onSuccess: (value) => ({ output: { command: kind, value } }),
+        }),
       ),
       Match.when("list", (kind) =>
-        Effect.map(services.list(root), (value) => ({
-          output: { command: kind, value },
-        })),
+        Effect.mapBoth(services.list(root), {
+          onFailure: serviceFailure,
+          onSuccess: (value) => ({ output: { command: kind, value } }),
+        }),
       ),
       Match.when("show", (kind) =>
-        Effect.map(services.show(root, page), (value) => ({
-          output: { command: kind, value },
-        })),
+        Effect.mapBoth(services.show(root, page), {
+          onFailure: serviceFailure,
+          onSuccess: (value) => ({ output: { command: kind, value } }),
+        }),
       ),
       Match.when("check", (kind) => {
-        const checked = (
-          value: Extract<CommandResult, { command: "check" }>["value"],
-        ) => ({
-          output: { command: kind, value },
+        const checked = isTruthy(opts["--all"])
+          ? services.checkAll(root)
+          : services.check(root, page)
+        return Effect.mapBoth(checked, {
+          onFailure: serviceFailure,
+          onSuccess: (value) => ({ output: { command: kind, value } }),
         })
-        return isTruthy(opts["--all"])
-          ? Effect.map(services.checkAll(root), checked)
-          : Effect.map(services.check(root, page), checked)
       }),
       Match.when("update", (kind) =>
         Effect.gen(function* () {
           const input = yield* readUpdateInput(services)
-          const decisions = yield* parseJsonEffect(input)
-          const { result: value, summary } = yield* services.update(
-            root,
-            page,
-            decisions,
-          )
+          const decisions = yield* decodeJsonEffect({ input })
+          const { result: value, summary } = yield* services
+            .update(root, page, decisions)
+            .pipe(Effect.mapError(serviceFailure))
           return { output: { command: kind, value }, summary }
         }),
       ),
@@ -143,20 +217,39 @@ export const executeCommand = Effect.fn("executeWikiCommand")(function* (
   const result = output.value
 
   const exitCode =
-    ("status" in result && result.status === "issues") ||
-    (command === "list" && "issues" in result && isTruthy(result.issues.length))
+    (hasProperty(result, "status") && result.status === "issues") ||
+    (output.command === "list" &&
+      hasProperty(output.value, "issues") &&
+      isTruthy(output.value.issues.length))
       ? 2
       : 0
 
   return { result, output, summary, exitCode }
 })
 
-export const cliEffect = Effect.fn("runWikiCli")(function* <Version>(
-  argv: ReadonlyArray<string>,
-  version: Version,
-  services: CliServices,
-  output: CliOutputWriter<Version>,
-) {
+export const executeCommand = Effect.fn("executeWikiCommand")(function* ({
+  parsed,
+  services,
+}: {
+  parsed: Extract<Parsed, { kind: "command" }>
+  services: CliServices
+}) {
+  return yield* dispatchCommand({ parsed, services })
+})
+
+export const cliEffect = Effect.fn("runWikiCli")(function* <Version, R, E>({
+  argv,
+  version,
+  services,
+  output,
+  mapServiceFailure,
+}: {
+  argv: ReadonlyArray<string>
+  version: Version
+  services: CliServices<NoInfer<E>, R>
+  output: CliOutputWriter<Version>
+  mapServiceFailure?: (error: E) => CliCommandFailure
+}) {
   const jsonMode = contains(argv, "--json")
   const program = Effect.gen(function* () {
     const parsed = yield* parseArguments(argv)
@@ -173,14 +266,15 @@ export const cliEffect = Effect.fn("runWikiCli")(function* <Version>(
             return 0 as const
           }),
         command: (command) =>
-          Effect.map(executeCommand(command, services), (execution) =>
-            writeCommandResult({ execution, jsonMode, output }),
+          Effect.flatMap(
+            dispatchCommand({ parsed: command, services, mapServiceFailure }),
+            (execution) => writeCommandResult({ execution, jsonMode, output }),
           ),
       }),
     )
   })
-  return yield* Effect.match(program, {
-    onFailure: (error) => reportFailure({ error, jsonMode, output }),
-    onSuccess: (exitCode) => exitCode,
+  return yield* Effect.matchEffect(program, {
+    onFailure: (failure) => reportFailure({ failure, jsonMode, output }),
+    onSuccess: Effect.succeed,
   })
 })

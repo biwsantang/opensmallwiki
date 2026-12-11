@@ -5,13 +5,13 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { check, show, update } from "../support/cli.js"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 
 const version = (bytes) =>
   `repo-file-v1:sha256:${createHash("sha256").update(bytes).digest("hex")}`
 
 async function fixture(t) {
-  const root = await makeTestDirectory("simple-claims-")
+  const root = await makeTestDirectory({ prefix: "simple-claims-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, "openwiki"), { recursive: true })
   await mkdir(join(root, "src"), { recursive: true })
@@ -488,15 +488,15 @@ test("temporary filename collision preserves the existing file and sidecar", asy
     claims: [{ statement: "A", evidence: [{ resource: "repo://src/a.js" }] }],
   })
   const sidecar = join(root, "openwiki/.claims/a.json")
-  const temporary = `${sidecar}.collision.tmp`
+  const temporary = join(
+    root,
+    "openwiki/.claims/.a.json.00000000-0000-4000-8000-000000000000.tmp",
+  )
   const before = await readFile(sidecar)
   await writeFile(temporary, "existing file\n", { flag: "wx" })
   const script = `
-    import crypto from "node:crypto"
-    import { syncBuiltinESMExports } from "node:module"
     import { pathToFileURL } from "node:url"
-    crypto.randomUUID = () => "collision"
-    syncBuiltinESMExports()
+    globalThis.crypto.getRandomValues = (bytes) => bytes.fill(0)
     const [cli, root] = process.argv.slice(1)
     process.argv = [process.execPath, cli, "update", "--json", "--root", root, "--page", "/openwiki/a.md"]
     await import(pathToFileURL(cli).href)
@@ -509,7 +509,7 @@ test("temporary filename collision preserves the existing file and sidecar", asy
   assert.equal(result.status, 1, result.stderr)
   assert.equal(JSON.parse(result.stderr).code, "EEXIST")
   assert.match(JSON.parse(result.stderr).error, /EEXIST/u)
-  assert.match(JSON.parse(result.stderr).error, /a\.json\.collision\.tmp/u)
+  assert.ok(JSON.parse(result.stderr).error.includes(temporary))
   assert.deepEqual(await readFile(sidecar), before)
   assert.equal(await readFile(temporary, "utf8"), "existing file\n")
 })
@@ -528,11 +528,13 @@ test("uncertain sidecar save is reported once without retrying", async (t) => {
   const cli = resolve("dist/cli.js")
   const script = `
     import fs from "node:fs"
-    import fsp from "node:fs/promises"
     import { syncBuiltinESMExports } from "node:module"
     import { pathToFileURL } from "node:url"
     const [cli, root, calls] = process.argv.slice(1)
-    fsp.rename = async () => { fs.appendFileSync(calls, "rename\\n"); throw new Error("synthetic rename failure") }
+    fs.rename = (_source, _target, callback) => {
+      fs.appendFileSync(calls, "rename\\n")
+      callback(new Error("synthetic rename failure"))
+    }
     syncBuiltinESMExports()
     process.argv = [process.execPath, cli, "update", "--json", "--root", root, "--page", "/openwiki/a.md"]
     await import(pathToFileURL(cli).href)

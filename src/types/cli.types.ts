@@ -1,4 +1,6 @@
+import type { CliCommandFailure } from "../cli/cli.errors.js"
 import type { Effect } from "effect/Effect"
+import type { Json } from "effect/Schema"
 
 export type Command = "init" | "list" | "show" | "update" | "check" | "changes"
 
@@ -87,20 +89,35 @@ export interface CommandExecution {
   exitCode: number
 }
 
-export interface CliServices<CommandError = unknown> {
+export type StdinIterator = Pick<
+  AsyncIterator<Uint8Array, void>,
+  "next" | "return"
+>
+
+export interface CliServices<
+  CommandError = CliCommandFailure["cause"],
+  Services = never,
+> {
   cwd: string
-  stdin: AsyncIterable<Uint8Array>
-  init(path: string): Effect<InitResult, CommandError>
-  changes(root: string, since: string): Effect<ChangesResult, CommandError>
-  list(root: string): Effect<ListResult, CommandError>
-  show(root: string, page: string): Effect<ShowResult, CommandError>
-  check(root: string, page: string): Effect<CheckResult, CommandError>
-  checkAll(root: string): Effect<CheckResult, CommandError>
+  stdin: AsyncIterable<Uint8Array, void>
+  init(path: string): Effect<InitResult, CommandError, Services>
+  changes(
+    root: string,
+    since: string,
+  ): Effect<ChangesResult, CommandError, Services>
+  list(root: string): Effect<ListResult, CommandError, Services>
+  show(root: string, page: string): Effect<ShowResult, CommandError, Services>
+  check(root: string, page: string): Effect<CheckResult, CommandError, Services>
+  checkAll(root: string): Effect<CheckResult, CommandError, Services>
   update(
     root: string,
     page: string,
-    input: unknown,
-  ): Effect<{ result: { page: string }; summary: Summary }, CommandError>
+    input: Json,
+  ): Effect<
+    { result: { page: string }; summary: Summary },
+    CommandError,
+    Services
+  >
 }
 
 export interface CliOutputWriter<Version> {

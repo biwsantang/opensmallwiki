@@ -1,4 +1,4 @@
-import { Context, Effect, FileSystem, Match, Path } from "effect"
+import { Context, Effect, FileSystem, Match, Path, pipe } from "effect"
 import { flatMap, flatten, join, map } from "effect/Array"
 import { isTruthy } from "effect/Predicate"
 import { endsWith, localeCompare, replace, startsWith } from "effect/String"
@@ -13,13 +13,19 @@ import type {
 import type { PlatformError } from "effect/PlatformError"
 
 export class WikiPages extends Context.Service<WikiPages, WikiPageReader>()(
-  "opensmallwiki/WikiPages",
+  "opensmallwiki/wiki/wiki/WikiPages",
 ) {}
 
-const message = (error: unknown) =>
-  error instanceof Error ? error.message : undefined
+const message = Match.type().pipe(
+  Match.when(Match.instanceOf(Error), (error) => error.message),
+  Match.orElse(() => undefined),
+)
 
-const discover = Effect.fn("discover")(function* (rootInput: string) {
+const discover = Effect.fn("discover")(function* ({
+  rootInput,
+}: {
+  rootInput: string
+}) {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
   const root = yield* fs.realPath(rootInput)
@@ -37,6 +43,49 @@ const discover = Effect.fn("discover")(function* (rootInput: string) {
   const issues: Array<WikiIssue> = []
   const sidecars: Array<string> = []
 
+  const visitEntry = Effect.fnUntraced(function* ({
+    entry,
+    dir,
+    parts,
+    kind,
+  }: {
+    entry: FileSystem.DirectoryEntry
+    dir: string
+    parts: Array<string>
+    kind: "pages" | "sidecars"
+  }) {
+    const sidecarsOnly = kind === "sidecars"
+    const next = [...parts, entry.name]
+
+    yield* Match.value(entry.type).pipe(
+      Match.when("SymbolicLink", () => {
+        issues.push({ code: "symlink_skipped", path: join(next, "/") })
+        return Effect.void
+      }),
+      Match.when("Directory", () =>
+        walk({ dir: paths.join(dir, entry.name), parts: next, kind }),
+      ),
+      Match.orElse(() =>
+        Effect.when(
+          Effect.sync(() => {
+            const found = sidecarsOnly ? sidecars : pages
+            return entry.type === "File"
+              ? found.push(join(next, "/"))
+              : issues.push({
+                  code: "unsupported_file_type",
+                  path: join(sidecarsOnly ? [".claims", ...next] : next, "/"),
+                })
+          }),
+          Effect.sync(
+            () =>
+              endsWith(entry.name, sidecarsOnly ? ".json" : ".md") &&
+              (sidecarsOnly || !isStructuralPage({ filename: entry.name })),
+          ),
+        ),
+      ),
+    )
+  })
+
   const walk = Effect.fn("walkWiki")(function* ({
     dir,
     parts,
@@ -47,43 +96,10 @@ const discover = Effect.fn("discover")(function* (rootInput: string) {
     kind: "pages" | "sidecars"
   }): Effect.fn.Return<void, PlatformError> {
     const entries = yield* fs.readDirectoryEntries(dir)
-    const sidecarsOnly = kind === "sidecars"
-    const extension = sidecarsOnly ? ".json" : ".md"
-    const found = sidecarsOnly ? sidecars : pages
-
     for (const entry of entries) {
-      if (startsWith(entry.name, ".")) {
-        continue
-      }
-
-      const next = [...parts, entry.name]
-
-      yield* Match.value(entry.type).pipe(
-        Match.when("SymbolicLink", () => {
-          issues.push({ code: "symlink_skipped", path: join(next, "/") })
-          return Effect.void
-        }),
-        Match.when("Directory", () =>
-          walk({ dir: paths.join(dir, entry.name), parts: next, kind }),
-        ),
-        Match.orElse(() => {
-          if (
-            !endsWith(entry.name, extension) ||
-            (!sidecarsOnly && isStructuralPage(entry.name))
-          ) {
-            return Effect.void
-          }
-          if (entry.type === "File") {
-            found.push(join(next, "/"))
-          } else {
-            issues.push({
-              code: "unsupported_file_type",
-              path: join(sidecarsOnly ? [".claims", ...next] : next, "/"),
-            })
-          }
-          return Effect.void
-        }),
-      )
+      yield* startsWith(entry.name, ".")
+        ? Effect.void
+        : visitEntry({ entry, dir, parts, kind })
     }
   })
 
@@ -117,10 +133,12 @@ const discover = Effect.fn("discover")(function* (rootInput: string) {
   }
 })
 
-export const listWikiEffect = Effect.fn("listWiki")(function* (
-  rootInput: string,
-) {
-  const { root, pages, issues } = yield* discover(rootInput)
+export const listWikiEffect = Effect.fn("listWiki")(function* ({
+  rootInput,
+}: {
+  rootInput: string
+}) {
+  const { root, pages, issues } = yield* discover({ rootInput })
   const reader = yield* WikiPages
   const results = yield* Effect.forEach(
     pages,
@@ -135,13 +153,13 @@ export const listWikiEffect = Effect.fn("listWiki")(function* (
           } satisfies WikiPageListing,
           issues: [],
         }),
-        onFailure: (error) => ({
+        onFailure: ({ cause }) => ({
           listing: {
             page,
             sidecar: "invalid",
             claims: null,
           } satisfies WikiPageListing,
-          issues: [{ code: "page_read_error", page, message: message(error) }],
+          issues: [{ code: "page_read_error", page, message: message(cause) }],
         }),
       })
     },
@@ -157,10 +175,12 @@ export const listWikiEffect = Effect.fn("listWiki")(function* (
   }
 })
 
-export const checkWikiEffect = Effect.fn("checkWiki")(function* (
-  rootInput: string,
-) {
-  const { root, pages, issues } = yield* discover(rootInput)
+export const checkWikiEffect = Effect.fn("checkWiki")(function* ({
+  rootInput,
+}: {
+  rootInput: string
+}) {
+  const { root, pages, issues } = yield* discover({ rootInput })
   const reader = yield* WikiPages
 
   const pageIssues = yield* Effect.forEach(
@@ -170,17 +190,23 @@ export const checkWikiEffect = Effect.fn("checkWiki")(function* (
       return Effect.match(reader.check(root, page), {
         onSuccess: (result) =>
           Array.from(result.issues, (issue) => ({ page, ...issue })),
-        onFailure: (error) => [
-          { code: "page_check_error", page, message: message(error) },
+        onFailure: ({ cause }) => [
+          { code: "page_check_error", page, message: message(cause) },
         ],
       })
     },
     { concurrency: 1 },
   )
   const allIssues = [...issues, ...flatten(pageIssues)]
-  const statusWithoutIssues = pages.length === 0 ? "empty" : "ok"
-  const status: "issues" | "empty" | "ok" =
-    allIssues.length > 0 ? "issues" : statusWithoutIssues
+  const status = pipe(
+    Match.value({ issues: allIssues.length, pages: pages.length }),
+    Match.when(
+      ({ issues: count }) => count > 0,
+      () => "issues" as const,
+    ),
+    Match.when({ pages: 0 }, () => "empty" as const),
+    Match.orElse(() => "ok" as const),
+  )
 
   return {
     status,

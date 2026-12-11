@@ -1,4 +1,17 @@
-import { createHash } from "node:crypto"
+import { Effect } from "effect"
+import { Digest, sha256 } from "effect/crypto/Digest"
+import { isString } from "effect/Predicate"
 
-export const sha256Hex = (value: string | Uint8Array): string =>
-  createHash("sha256").update(value).digest("hex")
+const utf8 = new TextEncoder()
+
+export const sha256Hex = Effect.fn("sha256Hex")(function* ({
+  value,
+}: {
+  value: string | Uint8Array
+}) {
+  const digest = yield* Digest
+  return yield* digest.digestHex(
+    sha256,
+    isString(value) ? utf8.encode(value) : value,
+  )
+})

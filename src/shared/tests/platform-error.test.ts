@@ -4,6 +4,7 @@ import { errorMessage, originalPlatformError } from "../platform-error.js"
 
 describe("originalPlatformError", () => {
   it("preserves the original value when no platform cause is available", () => {
+    // oxlint-disable-next-line arch/code-constructor -- Verify an untagged host Error is returned as-is.
     const value = new Error("host error")
     expect(originalPlatformError(value)).toBe(value)
 
@@ -18,6 +19,7 @@ describe("originalPlatformError", () => {
   })
 
   it("returns the platform cause without altering its identity", () => {
+    // oxlint-disable-next-line arch/code-constructor -- Verify the native cause is returned as-is.
     const cause = new Error("permission denied")
 
     const platformError = systemError({
@@ -32,7 +34,9 @@ describe("originalPlatformError", () => {
   })
 
   it("preserves cause getter access when unwrapping a platform error", () => {
+    // oxlint-disable-next-line arch/code-constructor -- Simulate successive native causes from one getter.
     const first = new Error("first")
+    // oxlint-disable-next-line arch/code-constructor -- Check that the second native cause is returned as-is.
     const second = new Error("second")
 
     const platformError = systemError({

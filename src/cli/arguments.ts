@@ -1,4 +1,7 @@
-import { Effect, Match, Result, Schema } from "effect"
+import { Effect, Match, pipe, Result, Schema } from "effect"
+import { flatMap } from "effect/Array"
+import { isUndefined } from "effect/Predicate"
+import { fromEntries } from "effect/Record"
 import { startsWith } from "effect/String"
 import { hasOnlyKeys } from "../shared/validation.js"
 import { CliArgumentError } from "./cli.errors.js"
@@ -41,126 +44,142 @@ const booleanValues = new Map<string, boolean>([
   ["n", false],
 ])
 
-function parseOptions(args: ReadonlyArray<string | undefined>) {
-  const booleans = new Map<(typeof booleanOptions)[number], boolean>()
-  const values = new Map<(typeof valueOptions)[number], string>()
-  const positional: Array<string> = []
-
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index]
-
-    if (arg === undefined) {
-      continue
-    }
-
-    if (isBooleanOption(arg)) {
-      if (booleans.has(arg)) {
-        return Result.fail(
-          CliArgumentError.make({ message: `Duplicate option ${arg}` }),
-        )
-      }
-      let next = index + 1
-      while (next < args.length && args[next] === undefined) {
-        next++
-      }
-      const token = args[next]
-      const explicit =
-        token === undefined ? undefined : booleanValues.get(token)
-      booleans.set(arg, explicit ?? true)
-      index = explicit === undefined ? index : next
-      continue
-    }
-    if (isValueOption(arg)) {
-      const value = args[index + 1]
-      if (
-        values.has(arg) ||
-        value === undefined ||
-        value === "" ||
-        startsWith(value, "--")
-      ) {
-        return Result.fail(
-          CliArgumentError.make({ message: `Expected a value for ${arg}` }),
-        )
-      }
-      values.set(arg, value)
-      index++
-      continue
-    }
-    if (startsWith(arg, "-")) {
-      return Result.fail(
-        CliArgumentError.make({ message: `Unknown option ${arg}` }),
-      )
-    }
-    positional.push(arg)
+function readBooleanOption({
+  args,
+  index,
+}: {
+  args: ReadonlyArray<string | undefined>
+  index: number
+}) {
+  let next = index + 1
+  while (next < args.length && args[next] === undefined) {
+    next++
   }
-
-  const opts: Options = {}
-  for (const key of booleanOptions) {
-    if (booleans.get(key) === true) {
-      opts[key] = true
-    }
+  const token = args[next]
+  const explicit = token === undefined ? undefined : booleanValues.get(token)
+  return {
+    value: explicit ?? true,
+    cursor: explicit === undefined ? index + 1 : next + 1,
   }
-  for (const key of valueOptions) {
-    const value = values.get(key)
-    if (value !== undefined) {
-      opts[key] = value
-    }
-  }
-  return Result.succeed({ opts, positional })
 }
 
-function invalidOptions({
+function parseOptions(args: ReadonlyArray<string | undefined>) {
+  return Result.gen(function* () {
+    const booleans = new Map<(typeof booleanOptions)[number], boolean>()
+    const values = new Map<(typeof valueOptions)[number], string>()
+    const positional: Array<string> = []
+
+    for (let index = 0; index < args.length;) {
+      index = yield* Match.value(args[index]).pipe(
+        Match.when(isUndefined, () => Result.succeed(index + 1)),
+        Match.when(isBooleanOption, (arg) =>
+          Result.succeed(arg).pipe(
+            Result.filterOrFail(
+              (option) => !booleans.has(option),
+              (option) =>
+                CliArgumentError.make({
+                  message: `Duplicate option ${option}`,
+                }),
+            ),
+            Result.map((option) => {
+              const { value, cursor } = readBooleanOption({ args, index })
+              booleans.set(option, value)
+              return cursor
+            }),
+          ),
+        ),
+        Match.when(isValueOption, (arg) =>
+          Result.succeed(args[index + 1]).pipe(
+            Result.filterOrFail(
+              (value): value is string =>
+                !values.has(arg) &&
+                value !== undefined &&
+                value !== "" &&
+                !startsWith(value, "--"),
+              () =>
+                CliArgumentError.make({
+                  message: `Expected a value for ${arg}`,
+                }),
+            ),
+            Result.map((value) => {
+              values.set(arg, value)
+              return index + 2
+            }),
+          ),
+        ),
+        Match.when(startsWith("-"), (arg) =>
+          Result.fail(
+            CliArgumentError.make({ message: `Unknown option ${arg}` }),
+          ),
+        ),
+        Match.orElse((arg) => {
+          positional.push(arg)
+          return Result.succeed(index + 1)
+        }),
+      )
+    }
+
+    const opts: Options = {
+      ...fromEntries(
+        flatMap(booleanOptions, (key) =>
+          booleans.get(key) === true ? [[key, true] as const] : [],
+        ),
+      ),
+      ...fromEntries(
+        flatMap(valueOptions, (key) => {
+          const value = values.get(key)
+          return value === undefined ? [] : [[key, value] as const]
+        }),
+      ),
+    }
+    return { opts, positional }
+  })
+}
+
+function validateCommandOptions({
   command,
   opts,
   positional,
 }: Extract<Parsed, { kind: "command" }>) {
   const isInit = command === "init"
-  if (
-    positional.length > (isInit ? 1 : 0) ||
-    !hasOnlyKeys(opts, commandOptions[command])
-  ) {
-    return isInit ? "Usage: init [path] [--json]" : "Invalid options"
-  }
-
-  const page = opts["--page"] !== undefined
-  return Match.value(command).pipe(
-    Match.whenOr("show", "update", () => (page ? undefined : "Missing --page")),
-    Match.when("check", () =>
-      page === (opts["--all"] === true)
-        ? "Specify exactly one of --page or --all"
-        : undefined,
+  return Result.succeed(command).pipe(
+    Result.filterOrFail(
+      () =>
+        positional.length <= (isInit ? 1 : 0) &&
+        hasOnlyKeys({ allowed: commandOptions[command] })(opts),
+      () => (isInit ? "Usage: init [path] [--json]" : "Invalid options"),
     ),
-    Match.when("changes", () =>
-      opts["--since"] === undefined ? "Missing --since" : undefined,
-    ),
-    Match.whenOr("init", "list", () => undefined),
-    Match.exhaustive,
+    Result.flatMap((name) => {
+      const hasPage = opts["--page"] !== undefined
+      return Match.value(name).pipe(
+        Match.whenOr("show", "update", () =>
+          hasPage ? Result.void : Result.fail("Missing --page"),
+        ),
+        Match.when("check", () =>
+          hasPage !== (opts["--all"] === true)
+            ? Result.void
+            : Result.fail("Specify exactly one of --page or --all"),
+        ),
+        Match.when("changes", () =>
+          opts["--since"] !== undefined
+            ? Result.void
+            : Result.fail("Missing --since"),
+        ),
+        Match.whenOr("init", "list", () => Result.void),
+        Match.exhaustive,
+      )
+    }),
+    Result.mapError((message) => CliArgumentError.make({ message })),
   )
 }
 
-export const parseArguments = Effect.fn("parseArguments")(function* (
-  argv: ReadonlyArray<string>,
-): Effect.fn.Return<Parsed, CliArgumentError> {
-  if (argv.length === 1 && argv[0] === "--version") {
-    return { kind: "version" }
-  }
-
-  if (argv.length === 0 || (argv.length === 1 && argv[0] === "--help")) {
-    return { kind: "help" }
-  }
-
-  const [command, ...args] = argv
-
-  if (!isCommand(command)) {
-    return yield* CliArgumentError.make({
-      message: "Unknown command. Use --help.",
-    })
-  }
-
-  if (args.length === 1 && args[0] === "--help") {
-    return { kind: "help" }
-  }
-
+const parseCommandOptions = Effect.fn("parseCommandOptions")(function* ({
+  command,
+  args,
+}: {
+  command: Command
+  args: ReadonlyArray<string | undefined>
+}): Effect.fn.Return<Parsed, CliArgumentError> {
   const { opts, positional } = yield* Effect.fromResult(parseOptions(args))
 
   const result = {
@@ -169,8 +188,34 @@ export const parseArguments = Effect.fn("parseArguments")(function* (
     opts,
     positional,
   } satisfies Parsed
-  const message = invalidOptions(result)
-  return message === undefined
-    ? result
-    : yield* CliArgumentError.make({ message })
+  yield* Effect.fromResult(validateCommandOptions(result))
+  return result
+})
+
+export const parseArguments = Effect.fn("parseArguments")(function* (
+  argv: ReadonlyArray<string>,
+): Effect.fn.Return<Parsed, CliArgumentError> {
+  return yield* Match.value(argv).pipe(
+    Match.when(
+      (args) => args.length === 1 && args[0] === "--version",
+      () => Effect.succeed({ kind: "version" as const }),
+    ),
+    Match.when(
+      (args) =>
+        args.length === 0 || (args.length === 1 && args[0] === "--help"),
+      () => Effect.succeed({ kind: "help" as const }),
+    ),
+    Match.orElse(([name, ...args]) =>
+      pipe(
+        Effect.filterOrFail(Effect.succeed(name), isCommand, () =>
+          CliArgumentError.make({ message: "Unknown command. Use --help." }),
+        ),
+        Effect.flatMap((command) =>
+          args.length === 1 && args[0] === "--help"
+            ? Effect.succeed({ kind: "help" as const })
+            : parseCommandOptions({ command, args }),
+        ),
+      ),
+    ),
+  )
 })

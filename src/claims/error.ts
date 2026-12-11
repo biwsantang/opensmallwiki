@@ -1,8 +1,9 @@
-export class ClaimsError extends Error {
-  constructor(
-    message: string,
-    readonly code = "invalid",
-  ) {
-    super(message)
-  }
-}
+import { Literals, String, TaggedError } from "effect/Schema"
+
+export class ClaimsError extends TaggedError<
+  ClaimsError,
+  { readonly brand: unique symbol }
+>()("ClaimsError", {
+  message: String,
+  code: Literals(["invalid", "uncertain"]),
+}) {}

@@ -1,18 +1,114 @@
-import { Effect, FileSystem, Result } from "effect"
+import { Effect, FileSystem, Match, Option, Result, Stream } from "effect"
 import { flatMap, flatten } from "effect/Array"
+import { isNotUndefined } from "effect/Predicate"
+import { make } from "effect/process/ChildProcess"
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
+import { filter } from "effect/Record"
 import { replace, split, startsWith, trim } from "effect/String"
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
 import { decodeUtf8 } from "../shared/utf8.js"
 import { containsAsciiControl } from "../shared/validation.js"
-import { ChangesError } from "./wiki.errors.js"
+import {
+  ChangesError,
+  ChangesExternalError,
+  GitExitError,
+  GitOutputLimitError,
+} from "./wiki.errors.js"
 import type {
   TrackedScope,
   WikiChange,
   WikiIgnore,
 } from "../types/wiki.types.js"
+import type { PlatformError } from "effect/PlatformError"
 
-const execute = promisify(execFile)
+const collectGitOutput = Effect.fnUntraced(function* ({
+  output,
+  stream,
+}: {
+  output: Stream.Stream<Uint8Array, PlatformError>
+  stream: "stdout" | "stderr"
+}) {
+  const chunks: Array<Uint8Array> = []
+  const size = yield* output.pipe(
+    Stream.runFoldEffect(
+      () => 0,
+      (bytes, chunk) =>
+        Effect.succeed(bytes + chunk.byteLength).pipe(
+          Effect.filterOrFail(
+            (nextSize) => nextSize <= 16 * 1024 * 1024,
+            () =>
+              GitOutputLimitError.make({
+                message: `Git ${stream} exceeded the output limit`,
+                stream,
+              }),
+          ),
+          Effect.map((nextSize) => {
+            chunks.push(chunk)
+            return nextSize
+          }),
+        ),
+    ),
+  )
+  return Buffer.concat(chunks, size)
+})
+
+const runGit = Effect.fn("runWikiGit")(
+  function* ({ root, args }: { root: string; args: ReadonlyArray<string> }) {
+    const spawner = yield* ChildProcessSpawner
+    const child = yield* spawner.spawn(
+      make("git", ["--no-optional-locks", ...args], {
+        cwd: root,
+        extendEnv: true,
+        forceKillAfter: "1 second",
+        stdin: "ignore",
+        env: {
+          GIT_OPTIONAL_LOCKS: "0",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+      }),
+    )
+    const { stdout, stderr, status } = yield* Effect.all(
+      {
+        stdout: collectGitOutput({ output: child.stdout, stream: "stdout" }),
+        stderr: collectGitOutput({ output: child.stderr, stream: "stderr" }),
+        status: child.exitStatus,
+      },
+      { concurrency: "unbounded" },
+    )
+    yield* Effect.succeed(status).pipe(
+      Effect.filterOrFail(
+        (termination) =>
+          termination._tag === "Exited" && termination.code === 0,
+        () => {
+          const diagnostic = stderr.toString("utf8")
+          const detail = trim(diagnostic)
+          const { summary, ...termination } = Match.value(status).pipe(
+            Match.tag("Exited", ({ code }) => ({
+              summary: `Git exited with status ${String(code)}`,
+              status: code,
+              signal: null,
+            })),
+            Match.tag("Signaled", ({ signal }) => ({
+              summary: `Git terminated by ${signal}`,
+              status: null,
+              signal,
+            })),
+            Match.exhaustive,
+          )
+          return GitExitError.make({
+            ...termination,
+            message: detail === "" ? summary : `${summary}: ${detail}`,
+            stderr: diagnostic,
+          })
+        },
+      ),
+    )
+    return stdout
+  },
+  Effect.scoped,
+  Effect.mapError((cause) =>
+    ChangesExternalError.make({ operation: "git", cause }),
+  ),
+)
 
 const git = Effect.fn("git")(function* ({
   root,
@@ -21,25 +117,34 @@ const git = Effect.fn("git")(function* ({
   root: string
   args: ReadonlyArray<string>
 }) {
-  const { stdout } = yield* Effect.tryPromise({
-    try: () =>
-      execute("git", ["--no-optional-locks", ...args], {
-        cwd: root,
-        encoding: "buffer",
-        maxBuffer: 16 * 1024 * 1024,
-        env: {
-          ...process.env,
-          GIT_OPTIONAL_LOCKS: "0",
-          GIT_TERMINAL_PROMPT: "0",
-        },
-      }),
-    catch: (cause) => cause,
-  })
+  const stdout = yield* runGit({ root, args })
   return yield* Effect.try({
     try: () => decodeUtf8({ bytes: stdout, bom: "strip" }),
-    catch: (cause) => cause,
+    catch: (cause) => ChangesExternalError.make({ operation: "decode", cause }),
   })
 })
+
+function visibleRename({
+  scope,
+  status,
+  from,
+  path,
+  ignore,
+}: {
+  scope: TrackedScope
+  status: string
+  from: string
+  path: string
+  ignore: WikiIgnore
+}): Option.Option<WikiChange> {
+  return ignore.ignores(path) && ignore.ignores(from)
+    ? Option.none()
+    : Option.some({
+        scope,
+        status,
+        ...filter({ from, path }, (name) => !ignore.ignores(name)),
+      })
+}
 
 const parseTrackedChanges = ({
   raw,
@@ -51,47 +156,43 @@ const parseTrackedChanges = ({
   ignore: WikiIgnore
 }): Result.Result<Array<WikiChange>, ChangesError> => {
   const fields = raw === "" ? [] : split(replace(raw, /\0$/u, ""), "\0")
-  const changes: Array<WikiChange> = []
-  const cursor = fields.values()
-  for (const status of cursor) {
-    const from = cursor.next().value
-    if (status === "" || from === undefined) {
-      return Result.fail(
-        ChangesError.make({ message: "Invalid Git diff output" }),
+  return Result.gen(function* () {
+    const changes: Array<WikiChange> = []
+    const cursor = fields.values()
+    for (const status of cursor) {
+      const from = yield* Result.filterOrFail(
+        Result.succeed(cursor.next().value),
+        (path): path is string => status !== "" && path !== undefined,
+        () => ChangesError.make({ message: "Invalid Git diff output" }),
       )
-    }
 
-    if (!/^[RC]/u.test(status)) {
-      if (!ignore.ignores(from)) {
-        changes.push({ scope, status, path: from })
-      }
-      continue
-    }
-
-    const path = cursor.next().value
-    if (path === undefined) {
-      return Result.fail(
-        ChangesError.make({ message: "Invalid Git rename output" }),
+      const change = yield* Match.value(/^[RC]/u.test(status)).pipe(
+        Match.when(false, () =>
+          Result.succeed(
+            ignore.ignores(from)
+              ? Option.none()
+              : Option.some<WikiChange>({ scope, status, path: from }),
+          ),
+        ),
+        Match.when(true, () =>
+          Result.succeed(cursor.next().value).pipe(
+            Result.filterOrFail(isNotUndefined, () =>
+              ChangesError.make({ message: "Invalid Git rename output" }),
+            ),
+            Result.map((path) =>
+              visibleRename({ scope, status, from, path, ignore }),
+            ),
+          ),
+        ),
+        Match.exhaustive,
       )
+      changes.push(...Option.toArray(change))
     }
-
-    if (ignore.ignores(path) && ignore.ignores(from)) {
-      continue
-    }
-
-    const change: WikiChange = { scope, status }
-    if (!ignore.ignores(from)) {
-      change.from = from
-    }
-    if (!ignore.ignores(path)) {
-      change.path = path
-    }
-    changes.push(change)
-  }
-  return Result.succeed(changes)
+    return changes
+  })
 }
 
-export const changesEffect = Effect.fn("changes")(function* ({
+export const readWikiChanges = Effect.fn("changes")(function* ({
   root: rootInput,
   baseline,
   loadIgnore,
@@ -105,9 +206,11 @@ export const changesEffect = Effect.fn("changes")(function* ({
       (revision) =>
         revision.length > 0 &&
         !startsWith(revision, "-") &&
-        !containsAsciiControl(revision),
+        !containsAsciiControl({ value: revision }),
       () =>
-        ChangesError.make({ message: "A valid --since revision is required" }),
+        ChangesError.make({
+          message: "A valid --since revision is required",
+        }),
     ),
   )
   const fs = yield* FileSystem.FileSystem
@@ -137,7 +240,7 @@ export const changesEffect = Effect.fn("changes")(function* ({
 
   const ignore = yield* Effect.tryPromise({
     try: () => loadIgnore(root),
-    catch: (cause) => cause,
+    catch: (cause) => ChangesExternalError.make({ operation: "ignore", cause }),
   })
 
   const diffs = [
@@ -178,3 +281,5 @@ export const changesEffect = Effect.fn("changes")(function* ({
     changes: [...flatten(tracked), ...untrackedFiles],
   }
 })
+
+export { readWikiChanges as changesEffect }

@@ -1,7 +1,10 @@
+import type { originalPlatformError } from "../shared/platform-error.js"
 import type { isRecord } from "../shared/validation.js"
 import type { EvidenceClaim, EvidenceIssue } from "./evidence.types.js"
 import type { Effect } from "effect/Effect"
+import type { FileSystem } from "effect/FileSystem"
 import type { Refinement } from "effect/Predicate"
+import type { $Array, Unknown } from "effect/Schema"
 import type { Document } from "yaml"
 
 export interface StoredClaim extends EvidenceClaim {
@@ -11,16 +14,23 @@ export interface StoredClaim extends EvidenceClaim {
 export interface ClaimDecision {
   id?: string
   statement: string
-  evidence: ReadonlyArray<unknown>
+  evidence: $Array<Unknown>["Type"]
 }
 
 export interface MetadataClaim {
   evidence: ReadonlyArray<{ resource: string }>
 }
 
+export interface MetadataProjection {
+  bytes: Uint8Array
+  page: string
+  claims: ReadonlyArray<MetadataClaim>
+  event?: Verification
+}
+
 export interface Frontmatter {
   body: string
-  doc: Document.Parsed
+  doc: Document
   fields: Readonly<Refinement.Out<typeof isRecord>>
   hasFrontmatter: boolean
 }
@@ -51,15 +61,15 @@ export interface ClaimsPageTarget {
   page: string
 }
 
-export interface UpdateAdapter<ProjectionError = unknown> {
+export interface UpdateAdapter<ProjectionError, ProjectionServices = never> {
   packageJsonUrl: URL
   projectMetadata(
     currentPage: Buffer,
     page: string,
     claims: Array<StoredClaim>,
     verification: Verification | undefined,
-  ): Effect<Buffer, ProjectionError>
-  uncertain: (error: unknown) => Error
+  ): Effect<Buffer, ProjectionError, ProjectionServices>
+  uncertain: SaveInput["uncertain"]
 }
 
 export interface SaveInput {
@@ -68,26 +78,12 @@ export interface SaveInput {
   currentPage: Buffer
   nextPage: Buffer
   sidecarContent: string
-  uncertain: (error: unknown) => Error
+  uncertain: (error: ReturnType<typeof originalPlatformError>) => Error
 }
 
-export interface SaveStage {
-  path: string
-  content: string | Buffer
-  mode?: number
-}
-
-export interface SaveFileOperations {
-  open(
-    path: string,
-    flag: "wx",
-    mode?: number,
-  ): Promise<{
-    writeFile(content: SaveStage["content"]): Promise<void>
-    close(): Promise<void>
-  }>
-  lstat(path: string): Promise<{ mode: number }>
-  rename(from: string, to: string): Promise<void>
-  unlink(path: string): Promise<void>
-  uuid(): string
+export interface SaveFileOperations extends Pick<
+  FileSystem,
+  "open" | "lstat" | "remove" | "rename"
+> {
+  uuid: Effect<string>
 }

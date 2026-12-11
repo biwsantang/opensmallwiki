@@ -1,35 +1,66 @@
-import { hasProperty, isObjectOrArray } from "effect/Predicate"
-import { open, rename, unlink } from "node:fs/promises"
+import { Effect, FileSystem } from "effect"
+import { constVoid } from "effect/Function"
+import { originalPlatformError } from "../shared/platform-error.js"
+import { writeStagedFile } from "../shared/staged-file.js"
+import { InstructionIOError } from "./wiki.errors.js"
 
-export async function replaceInstruction({
-  temporaryPath,
-  targetPath,
-  content,
-  mode,
-}: {
-  temporaryPath: string
-  targetPath: string
-  content: string
-  mode: number
-}): Promise<void> {
-  const handle = await open(temporaryPath, "wx", mode)
-  try {
-    try {
-      await handle.writeFile(content)
-    } finally {
-      await handle.close()
-    }
-    await rename(temporaryPath, targetPath)
-  } catch (error) {
-    await unlink(temporaryPath).catch((cleanupError: unknown) => {
-      if (
-        !isObjectOrArray(cleanupError) ||
-        !hasProperty(cleanupError, "code") ||
-        cleanupError.code !== "ENOENT"
-      ) {
-        throw cleanupError
-      }
+export const replaceInstruction = Effect.fn("replaceWikiInstruction")(
+  function* ({
+    temporaryPath,
+    targetPath,
+    content,
+    mode,
+  }: {
+    temporaryPath: string
+    targetPath: string
+    content: string
+    mode: number
+  }) {
+    const files = yield* FileSystem.FileSystem
+    const write = writeStagedFile({
+      files,
+      path: temporaryPath,
+      content,
+      mode,
+      onOpen: constVoid,
     })
-    throw error
-  }
-}
+
+    const removeTemporary = files.remove(temporaryPath, {
+      force: true,
+      recursive: false,
+    })
+
+    const replace = Effect.gen(function* () {
+      yield* Effect.mapError(write, ({ operation, cause }) =>
+        InstructionIOError.make({ operation, cause }),
+      )
+      yield* Effect.mapError(files.rename(temporaryPath, targetPath), (error) =>
+        InstructionIOError.make({
+          operation: "rename",
+          cause: originalPlatformError(error),
+        }),
+      )
+    })
+
+    yield* replace.pipe(
+      Effect.catchIf(
+        (error) => error.operation !== "open",
+        (error) =>
+          removeTemporary.pipe(
+            Effect.catchIf(
+              (failure) => failure.reason._tag === "NotFound",
+              () => Effect.void,
+            ),
+            Effect.mapError((failure) =>
+              InstructionIOError.make({
+                operation: "cleanup",
+                cause: originalPlatformError(failure),
+              }),
+            ),
+            Effect.andThen(Effect.fail(error)),
+          ),
+      ),
+      Effect.uninterruptible,
+    )
+  },
+)

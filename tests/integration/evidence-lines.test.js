@@ -4,10 +4,10 @@ import { spawnSync } from "node:child_process"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { check, update } from "../support/cli.js"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 
 async function fixture(t) {
-  const root = await makeTestDirectory("evidence-lines-")
+  const root = await makeTestDirectory({ prefix: "evidence-lines-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, "openwiki"))
   await writeFile(join(root, "openwiki/a.md"), "# A\n")

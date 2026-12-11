@@ -1,22 +1,31 @@
+import { layer as nodeChildProcess } from "@effect/platform-node/NodeChildProcessSpawner"
+import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem"
+import { layer as nodePath } from "@effect/platform-node/NodePath"
 import { assert, it } from "@effect/vitest"
-import { Effect, FileSystem, pipe, PlatformError } from "effect"
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
+import { Effect, FileSystem, Layer, pipe, PlatformError } from "effect"
+import { make } from "effect/process/ChildProcess"
+import {
+  ChildProcessSpawner,
+  make as makeSpawner,
+} from "effect/process/ChildProcessSpawner"
 import { vi } from "vitest"
 import { scopedTestDirectory } from "../../../tests/support/effect-test-directory.js"
-import { nodeFiles } from "../../effect/node-files.js"
-import { changesEffect } from "../changes.js"
+import { changesEffect, readWikiChanges } from "../changes.js"
 import type { WikiIgnore } from "../../types/wiki.types.js"
 
-const execute = promisify(execFile)
+const noSpawn = makeSpawner(() => Effect.die("Git must not be started"))
 
 it.effect("preserves the original ignore-loader failure", () =>
   Effect.provide(
     Effect.gen(function* () {
       const { root } = yield* scopedTestDirectory({ prefix: "changes-" })
-      yield* Effect.promise(() => execute("git", ["init", "-q"], { cwd: root }))
-      yield* Effect.promise(() =>
-        execute(
+      const commands = yield* ChildProcessSpawner
+      const init = yield* commands.exitCode(
+        make("git", ["init", "-q"], { cwd: root }),
+      )
+      assert.strictEqual(init, 0)
+      const commit = yield* commands.exitCode(
+        make(
           "git",
           [
             "-c",
@@ -31,17 +40,21 @@ it.effect("preserves the original ignore-loader failure", () =>
           { cwd: root },
         ),
       )
+      assert.strictEqual(commit, 0)
       const cause = { message: "ignore loader failed" }
       const failure = yield* Effect.flip(
         changesEffect({
           root,
           baseline: "HEAD",
+          // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Verify a foreign non-Error rejection is returned unchanged.
           loadIgnore: () => Promise.reject(cause),
         }),
       )
-      assert.strictEqual(failure, cause)
+      assert.ok(failure._tag === "ChangesExternalError")
+      assert.strictEqual(failure.operation, "ignore")
+      assert.strictEqual(failure.cause, cause)
     }),
-    nodeFiles,
+    Layer.provideMerge(nodeChildProcess, Layer.merge(nodeFileSystem, nodePath)),
   ),
 )
 
@@ -57,8 +70,9 @@ it.effect.each([
     )
     const fs = FileSystem.makeNoop({ realPath })
     const failure = yield* pipe(
-      changesEffect({ root: ".", baseline: revision, loadIgnore }),
+      readWikiChanges({ root: ".", baseline: revision, loadIgnore }),
       Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(ChildProcessSpawner, noSpawn),
       Effect.flip,
     )
     assert.propertyVal(failure, "_tag", "ChangesError")
@@ -89,8 +103,9 @@ it.effect(
       >(() => Effect.fail(notFound))
       const fs = FileSystem.makeNoop({ realPath })
       const failure = yield* pipe(
-        changesEffect({ root: "/missing", baseline: "HEAD", loadIgnore }),
+        readWikiChanges({ root: "/missing", baseline: "HEAD", loadIgnore }),
         Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(ChildProcessSpawner, noSpawn),
         Effect.flip,
       )
       assert.strictEqual(failure, notFound)

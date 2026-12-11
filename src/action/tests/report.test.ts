@@ -1,10 +1,25 @@
+import { layerDigest } from "@effect/platform-node/NodeCrypto"
 import { assert, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Match, PlatformError } from "effect"
+import { Effect, Match, PlatformError } from "effect"
 import { map } from "effect/Array"
 import { endsWith, matchAll, repeat } from "effect/String"
 import { expect, test, vi } from "vitest"
 import { requestUrl } from "../../../tests/support/request-url.js"
 import { commentEffect, counts, marker, render } from "../report.js"
+
+const markerText = "<!-- opensmallwiki:cdb4ee2aea69cc6a83331bbe -->"
+
+it.effect("retains UTF-8 marker digests", () => {
+  const checkMarkers = Effect.gen(function* () {
+    const current = yield* marker({ root: "." })
+    const other = yield* marker({ root: "other" })
+    const nonAscii = yield* marker({ root: "ทีม/界" })
+    assert.equal(current, markerText)
+    assert.notEqual(other, markerText)
+    assert.equal(nonAscii, "<!-- opensmallwiki:5a89d7803c4d8ec38e8971d1 -->")
+  })
+  return Effect.provide(checkMarkers, layerDigest)
+})
 
 test("escapes findings and classifies unknown codes conservatively", () => {
   const report = {
@@ -21,14 +36,9 @@ test("escapes findings and classifies unknown codes conservatively", () => {
   }
 
   assert.deepStrictEqual(counts(report), { error: 1, warning: 1 })
-  const body = render({ report, rootKey: "." })
+  const body = render({ report, markerText })
   assert.match(body, /&#64;user/)
   assert.match(body, /&#124;/)
-  assert.notStrictEqual(marker("."), marker("other"))
-  assert.strictEqual(
-    marker("ทีม/界"),
-    "<!-- opensmallwiki:5a89d7803c4d8ec38e8971d1 -->",
-  )
 })
 
 test("counts sparse findings without reading a warning entry twice", () => {
@@ -49,6 +59,44 @@ test("counts sparse findings without reading a warning entry twice", () => {
   assert.strictEqual(reads, 1)
 })
 
+test("uses finding fallbacks only when the preferred cell is empty", () => {
+  const reads: Array<string> = []
+  const body = render({
+    report: {
+      status: "issues",
+      pagesChecked: 1,
+      issues: [
+        {
+          code: "unknown",
+          get page() {
+            reads.push("page")
+            return ""
+          },
+          get path() {
+            reads.push("path")
+            return "/openwiki/fallback.md"
+          },
+          get resource() {
+            reads.push("resource")
+            return "preferred evidence"
+          },
+          get message() {
+            reads.push("message")
+            return "unused detail"
+          },
+        },
+      ],
+    },
+    markerText,
+  })
+
+  assert.deepStrictEqual(reads, ["page", "path", "resource"])
+  assert.include(
+    body,
+    "| error | /openwiki/fallback.md | unknown | preferred evidence |",
+  )
+})
+
 test("limits finding rows by both count and UTF-8 size", () => {
   const many = render({
     report: {
@@ -56,7 +104,7 @@ test("limits finding rows by both count and UTF-8 size", () => {
       pagesChecked: 1,
       issues: Array.from({ length: 55 }, () => ({ code: "unknown" })),
     },
-    rootKey: ".",
+    markerText,
   })
   assert.lengthOf([...matchAll(many, /^\| error \|/gmu)], 50)
   assert.include(many, "5 more finding(s)")
@@ -74,7 +122,7 @@ test("limits finding rows by both count and UTF-8 size", () => {
         },
       })),
     },
-    rootKey: ".",
+    markerText,
   })
   assert.lengthOf([...matchAll(wide, /^\| error \|/gmu)], 21)
   assert.include(wide, "29 more finding(s)")
@@ -89,7 +137,7 @@ it.effect("paginates, checks authors, updates and honours create policy", () =>
       number: 2,
       token: "x",
       body: "report",
-      markerText: marker("."),
+      markerText,
     }
     const commentsUrl = "https://api.github.com/repos/a/b/issues/2/comments"
     const updateRequest = vi
@@ -97,9 +145,10 @@ it.effect("paginates, checks authors, updates and honours create policy", () =>
       .mockResolvedValueOnce(new Response("", { status: 403 }))
       .mockResolvedValueOnce(
         Response.json(
-          Array.from({ length: 100 }, () => ({
-            user: { login: "other" },
-            body: options.markerText,
+          Array.from({ length: 100 }, (_, index) => ({
+            id: index + 100,
+            user: index === 0 ? null : { login: "other" },
+            body: index === 1 ? null : options.markerText,
           })),
         ),
       )
@@ -118,13 +167,13 @@ it.effect("paginates, checks authors, updates and honours create policy", () =>
     assert.strictEqual(updated, "updated")
     assert.deepStrictEqual(
       map(updateRequest.mock.calls, ([input, init]) => ({
-        url: requestUrl(input),
+        url: requestUrl({ input }),
         method: init?.method,
       })),
       [
-        { url: "https://api.github.com/user", method: undefined },
-        { url: `${commentsUrl}?per_page=100&page=1`, method: undefined },
-        { url: `${commentsUrl}?per_page=100&page=2`, method: undefined },
+        { url: "https://api.github.com/user", method: "GET" },
+        { url: `${commentsUrl}?per_page=100&page=1`, method: "GET" },
+        { url: `${commentsUrl}?per_page=100&page=2`, method: "GET" },
         {
           url: "https://api.github.com/repos/a/b/issues/comments/4",
           method: "PATCH",
@@ -151,15 +200,25 @@ it.effect("paginates, checks authors, updates and honours create policy", () =>
       .mockResolvedValueOnce(new Response("", { status: 200 }))
     const posted = yield* commentEffect({
       ...options,
+      api: "https://github.example.com/api/v3",
       request: createRequest,
       create: true,
     })
     assert.strictEqual(posted, "posted")
     assert.lengthOf(createRequest.mock.calls, 3)
     const [postUrl, postInit] = createRequest.mock.calls[2]
-    assert.strictEqual(postUrl, commentsUrl)
+    assert.strictEqual(
+      postUrl,
+      "https://github.example.com/api/v3/repos/a/b/issues/2/comments",
+    )
     assert.strictEqual(postInit?.method, "POST")
     assert.strictEqual(postInit?.body, '{"body":"report"}')
+    assert.strictEqual(postInit?.redirect, "error")
+    assert.instanceOf(postInit?.signal, AbortSignal)
+    assert.strictEqual(
+      new Headers(postInit.headers).get("authorization"),
+      "token x",
+    )
 
     const failure = yield* Effect.flip(
       commentEffect({
@@ -179,9 +238,8 @@ it.effect(
   "updates only the matching author's comment and reports failed delivery",
   () =>
     Effect.gen(function* () {
-      const tag = marker(".")
+      const tag = markerText
       const authorResponse = Response.json({ login: "bot" })
-      Object.defineProperty(authorResponse, "ok", { value: "yes" })
       const request = vi
         .fn<typeof fetch>()
         .mockResolvedValueOnce(authorResponse)
@@ -240,15 +298,16 @@ it.effect(
         issues: [{ code: "page_changed", page: "<a>" }],
       }
       assert.deepStrictEqual(counts(report), { warning: 1, error: 0 })
-      assert.include(render({ report, rootKey: "." }), "&#60;a&#62;")
+      assert.include(render({ report, markerText }), "&#60;a&#62;")
     }),
 )
 
 it.effect("limits comment pagination but accepts a match on page 100", () =>
   Effect.gen(function* () {
-    const tag = marker(".")
+    const tag = markerText
 
-    const fullPage = Array.from({ length: 100 }, () => ({
+    const fullPage = Array.from({ length: 100 }, (_, index) => ({
+      id: index + 100,
       user: { login: "other" },
       body: tag,
     }))
@@ -284,7 +343,7 @@ it.effect("limits comment pagination but accepts a match on page 100", () =>
     const matched = yield* commentEffect({
       ...options,
       request: (input, init) => {
-        const url = requestUrl(input)
+        const url = requestUrl({ input })
         requests.push(`${init?.method ?? "GET"} ${url}`)
         const response = Match.value(url).pipe(
           Match.when(
@@ -322,9 +381,10 @@ it.effect("retains comment transport and JSON errors in a typed failure", () =>
       number: 1,
       token: "token",
       body: "body",
-      markerText: marker("."),
+      markerText,
     }
 
+    // oxlint-disable-next-line arch/code-constructor -- Check identity of an untagged transport Error.
     const cause = new Error("network unavailable")
 
     const network = yield* Effect.flip(
@@ -348,6 +408,7 @@ it.effect("retains comment transport and JSON errors in a typed failure", () =>
     assert.strictEqual(rejected.message, "offline")
     assert.strictEqual(rejected.cause, "offline")
 
+    // oxlint-disable-next-line arch/code-constructor -- Model the native cause nested in a platform error.
     const hostError = new Error("host error")
 
     const platformError = PlatformError.systemError({
@@ -371,227 +432,86 @@ it.effect("retains comment transport and JSON errors in a typed failure", () =>
     const invalidJson = yield* Effect.flip(
       commentEffect({
         ...options,
-        request: vi
-          .fn<typeof fetch>()
-          .mockResolvedValueOnce(new Response("{", { status: 200 })),
+        request: vi.fn<typeof fetch>().mockResolvedValueOnce(
+          new Response("{", {
+            headers: { "content-type": "application/json" },
+          }),
+        ),
       }),
     )
 
     assert.strictEqual(invalidJson._tag, "CommentDeliveryError")
-    assert.instanceOf(invalidJson.cause, SyntaxError)
-    assert.strictEqual(invalidJson.message, invalidJson.cause.message)
-  }),
-)
-
-it.effect("preserves comment lookup behavior for unexpected JSON shapes", () =>
-  Effect.gen(function* () {
-    const options = {
-      api: "https://api.github.com",
-      repository: "a/b",
-      number: 1,
-      token: "token",
-      body: "body",
-      markerText: marker("."),
-    }
-
-    const numericAuthor = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ login: 7 }))
-      .mockResolvedValueOnce(
-        Response.json([
-          { id: 4, user: { login: 7 }, body: options.markerText },
-        ]),
-      )
-      .mockResolvedValueOnce(new Response("", { status: 200 }))
-
-    const value = yield* commentEffect({ ...options, request: numericAuthor })
-    assert.strictEqual(value, "updated")
-    assert.lengthOf(numericAuthor.mock.calls, 3)
-    const [url, init] = numericAuthor.mock.calls[2]
     assert.strictEqual(
-      url,
-      "https://api.github.com/repos/a/b/issues/comments/4",
-    )
-    assert.strictEqual(init?.method, "PATCH")
-
-    let loginReads = 0
-    let membershipChecks = 0
-    const authorResponse = Response.json({})
-    authorResponse.json = vi.fn<Response["json"]>().mockResolvedValue(
-      new Proxy(
-        { login: "bot" },
-        {
-          get(target, key) {
-            if (key === "login") {
-              loginReads++
-              return target.login
-            }
-            return undefined
-          },
-          has() {
-            membershipChecks++
-            return false
-          },
-        },
-      ),
-    )
-
-    const proxyAuthor = yield* commentEffect({
-      ...options,
-      request: vi
-        .fn<typeof fetch>()
-        .mockResolvedValueOnce(authorResponse)
-        .mockResolvedValueOnce(Response.json([]))
-        .mockResolvedValueOnce(new Response("", { status: 200 })),
-    })
-
-    assert.strictEqual(proxyAuthor, "posted")
-    assert.strictEqual(loginReads, 1)
-    assert.strictEqual(membershipChecks, 0)
-
-    const nullAuthor = yield* Effect.exit(
-      commentEffect({
-        ...options,
-        request: vi
-          .fn<typeof fetch>()
-          .mockResolvedValueOnce(Response.json(null)),
-      }),
-    )
-
-    assert.ok(Exit.isFailure(nullAuthor))
-    assert.ok(Cause.hasDies(nullAuthor.cause))
-    assert.match(
-      Cause.pretty(nullAuthor.cause),
-      /Cannot read properties of null/u,
-    )
-
-    const nonArray = yield* Effect.exit(
-      commentEffect({
-        ...options,
-        request: vi
-          .fn<typeof fetch>()
-          .mockResolvedValueOnce(Response.json({ login: "bot" }))
-          .mockResolvedValueOnce(Response.json({})),
-      }),
-    )
-
-    assert.ok(Exit.isFailure(nonArray))
-    assert.ok(Cause.hasDies(nonArray.cause))
-    assert.match(
-      Cause.pretty(nonArray.cause),
-      /comments\.find is not a function/u,
+      invalidJson.message,
+      "invalid GitHub comment author response",
     )
   }),
 )
 
-it.effect(
-  "searches an injected comment page with native order and receivers",
-  () =>
+it.effect.each([
+  {
+    name: "numeric login",
+    author: { login: 7 },
+    page: [],
+    lookups: 1,
+    invalid: "author",
+  },
+  {
+    name: "null author",
+    author: null,
+    page: [],
+    lookups: 1,
+    invalid: "author",
+  },
+  {
+    name: "array-like page",
+    author: { login: "bot" },
+    page: { length: 0 },
+    lookups: 2,
+    invalid: "page",
+  },
+  {
+    name: "invalid body",
+    author: { login: "bot" },
+    page: [{ id: 1, user: { login: "bot" }, body: [] }],
+    lookups: 2,
+    invalid: "page",
+  },
+  {
+    name: "invalid comment ID",
+    author: { login: "bot" },
+    page: [{ id: -1, user: { login: "bot" }, body: "<!-- marker -->" }],
+    lookups: 2,
+    invalid: "page",
+  },
+])(
+  "rejects $name without creating or updating a comment",
+  ({ author, page, lookups, invalid }) =>
     Effect.gen(function* () {
-      const reads: Array<string> = []
-      const options = {
-        api: "https://api.github.com",
-        repository: "a/b",
-        number: 1,
-        token: "token",
-        body: "body",
-        markerText: marker("."),
-        create: false,
-      }
-      const matched = {
-        user: { login: "github-actions[bot]" },
-        get body() {
-          reads.push("body")
-          assert.strictEqual(this, matched)
-          return options.markerText
-        },
-        get id() {
-          reads.push("id")
-          return 5
-        },
-      }
-      const comments = {
-        0: {
-          user: { login: "other" },
-          get body() {
-            return assert.fail(
-              "must not read the body of another author's comment",
-            )
-          },
-        },
-        1: matched,
-        2: null,
-        get length() {
-          reads.push("length")
-          return 3
-        },
-        get find() {
-          reads.push("find")
-          return Array.prototype.find
-        },
-      }
-      const response = Response.json([])
-      response.json = () => Promise.resolve(comments)
-      const status = yield* commentEffect({
-        ...options,
-        request: (input, init) => {
-          const url = requestUrl(input)
-          const result = Match.value(init?.method).pipe(
-            Match.when("PATCH", () => {
-              assert.match(url, /\/issues\/comments\/5$/u)
-              return new Response("")
-            }),
-            Match.orElse(() =>
-              endsWith(url, "/user")
-                ? new Response("", { status: 403 })
-                : response,
-            ),
-          )
-          return Promise.resolve(result)
-        },
-      })
-      assert.strictEqual(status, "updated")
-      assert.deepStrictEqual(reads, ["find", "length", "body", "id"])
-    }),
-)
-
-it.effect(
-  "continues pagination when an injected find returns a falsy value",
-  () =>
-    Effect.gen(function* () {
-      const markerText = marker(".")
-      const firstPage = Response.json([])
-      firstPage.json = () => Promise.resolve({ length: 100, find: () => 0 })
       const request = vi
         .fn<typeof fetch>()
-        .mockResolvedValueOnce(Response.json({ login: "bot" }))
-        .mockResolvedValueOnce(firstPage)
-        .mockResolvedValueOnce(
-          Response.json([{ id: 7, user: { login: "bot" }, body: markerText }]),
-        )
-        .mockResolvedValueOnce(new Response(""))
-
-      const status = yield* commentEffect({
-        api: "https://api.github.com",
-        repository: "a/b",
-        number: 1,
-        token: "token",
-        body: "body",
-        markerText,
-        create: false,
-        request,
-      })
-
-      assert.strictEqual(status, "updated")
-      expect(request).toHaveBeenCalledTimes(4)
-      expect(request).toHaveBeenNthCalledWith(
-        3,
-        "https://api.github.com/repos/a/b/issues/1/comments?per_page=100&page=2",
-        expect.anything(),
+        .mockResolvedValueOnce(Response.json(author))
+        .mockResolvedValueOnce(Response.json(page))
+      const error = yield* Effect.flip(
+        commentEffect({
+          api: "https://api.github.com",
+          repository: "a/b",
+          number: 1,
+          token: "token",
+          body: "body",
+          markerText: "<!-- marker -->",
+          request,
+        }),
       )
-      expect(request).toHaveBeenLastCalledWith(
-        "https://api.github.com/repos/a/b/issues/comments/7",
-        expect.objectContaining({ method: "PATCH" }),
+      assert.strictEqual(error._tag, "CommentDeliveryError")
+      assert.strictEqual(
+        error.message,
+        `invalid GitHub comment ${invalid} response`,
+      )
+      expect(request).toHaveBeenCalledTimes(lookups)
+      assert.deepStrictEqual(
+        map(request.mock.calls, ([, init]) => init?.method),
+        Array.from({ length: lookups }, () => "GET"),
       )
     }),
 )

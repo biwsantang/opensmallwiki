@@ -5,11 +5,11 @@ it("preserves decision shape validation including unknown and inherited keys", (
   const unexpected = Object.defineProperty({ extra: true }, "claims", {
     enumerable: true,
     get() {
-      throw new Error("read a Claim decision before checking its keys")
+      assert.fail("read a Claim decision before checking its keys")
     },
   })
 
-  const cases: Array<[unknown, boolean]> = [
+  const cases = [
     [null, false],
     [[], false],
     [{}, true],
@@ -26,7 +26,7 @@ it("preserves decision shape validation including unknown and inherited keys", (
     [Object.create({ claims: [] }), true],
     [Object.create({ claims: "invalid" }), false],
     [unexpected, false],
-  ]
+  ] as const
 
   for (const [value, expected] of cases) {
     assert.equal(validDecisions(value), expected)

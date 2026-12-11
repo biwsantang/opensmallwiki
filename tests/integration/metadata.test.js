@@ -6,10 +6,10 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { parse } from "yaml"
 import { check, update } from "../support/cli.js"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 
 async function fixture(t) {
-  const root = await makeTestDirectory("wiki-metadata-")
+  const root = await makeTestDirectory({ prefix: "wiki-metadata-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, "openwiki"))
   await writeFile(join(root, "code.js"), "one\ntwo\nthree\n")
@@ -254,7 +254,7 @@ test("invalid recognized OKF metadata is not silently discarded", async (t) => {
   assert.equal(metadata.stale_after, "2000-02-29T23:59:59.123-23:59")
 })
 
-test("a page rename failure reports uncertainty without changing either existing file or retrying", async (t) => {
+test("a page write failure reports uncertainty without renaming the sidecar or retrying", async (t) => {
   const root = await fixture(t),
     file = join(root, "openwiki/a.md"),
     page = "/openwiki/a.md"
@@ -263,19 +263,80 @@ test("a page rename failure reports uncertainty without changing either existing
     claims: [{ statement: "A", evidence: [{ resource: "repo://code.js" }] }],
   })
   const sidecar = join(root, "openwiki/.claims/a.json"),
-    beforePage = await readFile(file),
     beforeSidecar = await readFile(sidecar)
   const calls = join(root, "calls"),
     cli = resolve("dist/cli.js")
   const script = `
     import fs from "node:fs"
-    import fsp from "node:fs/promises"
     import { syncBuiltinESMExports } from "node:module"
     import { pathToFileURL } from "node:url"
     const [cli, root, calls] = process.argv.slice(1)
-    fsp.rename = async () => {
+    const write = fs.write
+    let pageFd
+    const truncate = fs.ftruncate
+    fs.ftruncate = (fd, length, callback) => {
+      pageFd = fd
+      truncate(fd, length, callback)
+    }
+    fs.write = (fd, ...args) => {
+      if (fd !== pageFd) {
+        return write(fd, ...args)
+      }
+      fs.appendFileSync(calls, "write\\n")
+      args.at(-1)(new Error("synthetic page write failure"))
+    }
+    fs.rename = (_source, _target, callback) => {
       fs.appendFileSync(calls, "rename\\n")
-      throw new Error("synthetic first rename failure")
+      callback(new Error("unexpected rename"))
+    }
+    syncBuiltinESMExports()
+    process.argv = [process.execPath, cli, "update", "--json", "--root", root, "--page", "/openwiki/a.md"]
+    await import(pathToFileURL(cli).href)
+  `
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", script, cli, root, calls],
+    {
+      input: JSON.stringify({
+        claims: [
+          {
+            id: original.sidecar.claims[0].id,
+            statement: "Revised",
+            evidence: [{ resource: "repo://code.js" }],
+          },
+        ],
+      }),
+      encoding: "utf8",
+    },
+  )
+  assert.equal(result.status, 3, result.stderr)
+  assert.match(JSON.parse(result.stderr).error, /inspect page and sidecar/u)
+  assert.equal(await readFile(calls, "utf8"), "write\n")
+  assert.equal(await readFile(file, "utf8"), "")
+  assert.deepEqual(await readFile(sidecar), beforeSidecar)
+  assert.equal((await check(root, page)).issues[0].code, "page_changed")
+})
+
+test("a sidecar rename failure after writing the page reports uncertainty without retry", async (t) => {
+  const root = await fixture(t),
+    file = join(root, "openwiki/a.md"),
+    page = "/openwiki/a.md"
+  await writeFile(file, "# Body\n")
+  const original = await update(root, page, {
+    claims: [{ statement: "A", evidence: [{ resource: "repo://code.js" }] }],
+  })
+  const sidecar = join(root, "openwiki/.claims/a.json"),
+    before = await readFile(sidecar)
+  const calls = join(root, "calls"),
+    cli = resolve("dist/cli.js")
+  const script = `
+    import fs from "node:fs"
+    import { syncBuiltinESMExports } from "node:module"
+    import { pathToFileURL } from "node:url"
+    const [cli, root, calls] = process.argv.slice(1)
+    fs.rename = (_source, _target, callback) => {
+      fs.appendFileSync(calls, "rename\\n")
+      callback(new Error("synthetic sidecar rename failure"))
     }
     syncBuiltinESMExports()
     process.argv = [process.execPath, cli, "update", "--json", "--root", root, "--page", "/openwiki/a.md"]
@@ -300,59 +361,6 @@ test("a page rename failure reports uncertainty without changing either existing
   assert.equal(result.status, 3, result.stderr)
   assert.match(JSON.parse(result.stderr).error, /inspect page and sidecar/u)
   assert.equal(await readFile(calls, "utf8"), "rename\n")
-  assert.deepEqual(await readFile(file), beforePage)
-  assert.deepEqual(await readFile(sidecar), beforeSidecar)
-  assert.equal((await check(root, page)).status, "ok")
-})
-
-test("a sidecar rename failure after page replacement reports uncertainty without retry", async (t) => {
-  const root = await fixture(t),
-    file = join(root, "openwiki/a.md"),
-    page = "/openwiki/a.md"
-  await writeFile(file, "# Body\n")
-  const original = await update(root, page, {
-    claims: [{ statement: "A", evidence: [{ resource: "repo://code.js" }] }],
-  })
-  const sidecar = join(root, "openwiki/.claims/a.json"),
-    before = await readFile(sidecar)
-  const calls = join(root, "calls"),
-    cli = resolve("dist/cli.js")
-  const script = `
-    import fs from "node:fs"
-    import fsp from "node:fs/promises"
-    import { syncBuiltinESMExports } from "node:module"
-    import { pathToFileURL } from "node:url"
-    const [cli, root, calls] = process.argv.slice(1)
-    const rename = fsp.rename
-    let count = 0
-    fsp.rename = async (...args) => {
-      fs.appendFileSync(calls, "rename\\n")
-      if (++count === 2) throw new Error("synthetic second rename failure")
-      return rename(...args)
-    }
-    syncBuiltinESMExports()
-    process.argv = [process.execPath, cli, "update", "--json", "--root", root, "--page", "/openwiki/a.md"]
-    await import(pathToFileURL(cli).href)
-  `
-  const result = spawnSync(
-    process.execPath,
-    ["--input-type=module", "-e", script, cli, root, calls],
-    {
-      input: JSON.stringify({
-        claims: [
-          {
-            id: original.sidecar.claims[0].id,
-            statement: "Revised",
-            evidence: [{ resource: "repo://code.js" }],
-          },
-        ],
-      }),
-      encoding: "utf8",
-    },
-  )
-  assert.equal(result.status, 3, result.stderr)
-  assert.match(JSON.parse(result.stderr).error, /inspect page and sidecar/u)
-  assert.equal(await readFile(calls, "utf8"), "rename\nrename\n")
   assert.deepEqual(await readFile(sidecar), before)
   assert.equal((await check(root, page)).issues[0].code, "page_changed")
 })

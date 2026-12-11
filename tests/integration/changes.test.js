@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdir, rename, rm, writeFile } from "node:fs/promises"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -28,7 +28,7 @@ async function changes(root, baseline) {
 }
 
 test("change report separates committed, staged, unstaged and untracked changes", async (t) => {
-  const root = await makeTestDirectory("smallwiki-changes-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-changes-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString().trim()
@@ -60,7 +60,7 @@ test("change report separates committed, staged, unstaged and untracked changes"
 })
 
 test("change report handles renames, deletions and ignored rename endpoints", async (t) => {
-  const root = await makeTestDirectory("smallwiki-renames-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-renames-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString().trim()
@@ -125,7 +125,7 @@ test("change report handles renames, deletions and ignored rename endpoints", as
 })
 
 test("CLI reports shallow history and refuses a missing baseline", async (t) => {
-  const parent = await makeTestDirectory("smallwiki-shallow-")
+  const parent = await makeTestDirectory({ prefix: "smallwiki-shallow-" })
   t.after(() => rm(parent, { recursive: true, force: true }))
   const source = join(parent, "source"),
     clone = join(parent, "clone")
@@ -158,12 +158,15 @@ test("CLI reports shallow history and refuses a missing baseline", async (t) => 
   assert.equal(result.status, 0, result.stderr)
   assert.equal(JSON.parse(result.stdout).shallow, true)
   const unavailable = invoke(missing)
-  assert.notEqual(unavailable.status, 0)
-  assert.ok(JSON.parse(unavailable.stderr).error)
+  assert.equal(unavailable.status, 1)
+  assert.match(
+    JSON.parse(unavailable.stderr).error,
+    /Git exited with status 128:/u,
+  )
 })
 
 test("CLI preserves host errors from Git and ignore loading", async (t) => {
-  const root = await makeTestDirectory("smallwiki-git-errors-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-git-errors-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const args = [
     resolve("dist/cli.js"),
@@ -206,4 +209,61 @@ test("CLI preserves host errors from Git and ignore loading", async (t) => {
   const ignoreError = JSON.parse(invalidIgnore.stderr)
   assert.equal(ignoreError.code, "EISDIR")
   assert.match(ignoreError.error, /EISDIR/u)
+})
+
+test("CLI bounds Git output streams independently and validates stdout as UTF-8", async (t) => {
+  const root = await makeTestDirectory({ prefix: "smallwiki-git-output-" })
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await writeFile(
+    join(root, "git"),
+    `#!${process.execPath}
+const stream = process.env.TEST_GIT_STREAM
+if (
+  process.env.GIT_OPTIONAL_LOCKS !== "0" ||
+  process.env.GIT_TERMINAL_PROMPT !== "0" ||
+  process.argv[2] !== "--no-optional-locks"
+) {
+  process.exit(65)
+}
+if (stream === "invalid-utf8") {
+  process.stdout.write(Buffer.from([0xff]))
+} else {
+  process[stream].write(Buffer.alloc(16 * 1024 * 1024 + 1, 65))
+}
+`,
+    { mode: 0o755 },
+  )
+  for (const [stream, error] of [
+    ["stdout", "Git stdout exceeded the output limit"],
+    ["stderr", "Git stderr exceeded the output limit"],
+    ["invalid-utf8", /encoded data was not valid for encoding utf-8/iu],
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        resolve("dist/cli.js"),
+        "changes",
+        "--since",
+        "HEAD",
+        "--root",
+        root,
+        "--json",
+      ],
+      {
+        encoding: "utf8",
+        timeout: 10_000,
+        env: {
+          ...process.env,
+          PATH: root,
+          GIT_OPTIONAL_LOCKS: "1",
+          GIT_TERMINAL_PROMPT: "1",
+          TEST_GIT_STREAM: stream,
+        },
+      },
+    )
+    assert.ifError(result.error)
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, "")
+    assert.match(JSON.parse(result.stderr).error, new RegExp(error, "iu"))
+  }
 })

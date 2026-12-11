@@ -16,8 +16,10 @@ export interface ActionReport {
 
 export interface ActionDependencies<CheckError, CheckServices = never> {
   checkWiki(root: string): Effect<ActionReport, CheckError, CheckServices>
+  formatCheckError?: (failure: CheckError) => string
   log(value: string): void
   error(value: string): void
+  commentRequest?: typeof fetch
 }
 
 export interface CommentOptions {

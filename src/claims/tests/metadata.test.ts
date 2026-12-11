@@ -1,9 +1,14 @@
+import { layerDigest } from "@effect/platform-node/NodeCrypto"
 import { assert, it } from "@effect/vitest"
 import { Effect, String as EffectString, Layer, pipe, Schema } from "effect"
 import { map } from "effect/Array"
 import { parse } from "yaml"
 import { FrontmatterValidationError } from "../claims.errors.js"
-import { projectMetadataEffect, RepositoryResources } from "../metadata.js"
+import {
+  projectMetadata,
+  projectMetadataEffect,
+  RepositoryResources,
+} from "../metadata.js"
 
 const resources = Layer.succeed(
   RepositoryResources,
@@ -23,10 +28,10 @@ it.effect(
         "---\ntype: Reference\ntitle: Example\nsources:\n  - id: manual\n    resource: repo://other.js\nverified:\n  - by: human\n    at: 2026-01-01T00:00:00Z\n---\n# Body\n",
       )
       const output = yield* Effect.provide(
-        projectMetadataEffect(
-          page,
-          "/openwiki/example.md",
-          [
+        projectMetadata({
+          bytes: page,
+          page: "/openwiki/example.md",
+          claims: [
             {
               evidence: [
                 { resource: "repo://src/a.js#L1-L2" },
@@ -34,12 +39,11 @@ it.effect(
               ],
             },
           ],
-          { by: "opensmallwiki/0.1.0", at: "2026-01-01T00:00:00Z" },
-        ),
-        resources,
+          event: { by: "opensmallwiki/0.1.0", at: "2026-01-01T00:00:00Z" },
+        }),
+        Layer.merge(resources, layerDigest),
       )
       const text = output.toString("utf8")
-      const raw: unknown = parse(EffectString.split(text, "---\n")[1])
       const frontmatter = yield* Schema.decodeUnknownEffect(
         Schema.Struct({
           sources: Schema.Array(
@@ -47,7 +51,7 @@ it.effect(
           ),
           verified: Schema.Array(Schema.Struct({ by: Schema.String })),
         }),
-      )(raw)
+      )(parse(EffectString.split(text, "---\n")[1]))
       assert.equal(frontmatter.sources.length, 2)
       assert.equal(frontmatter.sources[0].id, "manual")
       assert.equal(frontmatter.sources[1].resource, "repo://src/a.js")
@@ -70,12 +74,12 @@ it.effect("rejects malformed sources before resolving resources", () =>
       }),
     )
     const failure = yield* pipe(
-      projectMetadataEffect(
-        Buffer.from("---\nsources: null\nverified: null\n---\n# Body\n"),
-        "/openwiki/example.md",
-        [{ evidence: [{ resource: "repo://src/a.js" }] }],
-      ),
-      Effect.provide(unavailable),
+      projectMetadata({
+        bytes: Buffer.from("---\nsources: null\nverified: null\n---\n# Body\n"),
+        page: "/openwiki/example.md",
+        claims: [{ evidence: [{ resource: "repo://src/a.js" }] }],
+      }),
+      Effect.provide(Layer.merge(unavailable, layerDigest)),
       Effect.flip,
     )
 
@@ -97,7 +101,7 @@ it.effect(
       const cause = Object.defineProperty({}, "message", {
         get() {
           messageReads++
-          throw new Error("message must not be read during projection")
+          assert.fail("message must not be read during projection")
         },
       })
 
@@ -117,11 +121,12 @@ it.effect(
           "/openwiki/example.md",
           [{ evidence: [{ resource: "repo://src/a.js" }] }],
         ),
-        Effect.provide(failingResources),
+        Effect.provide(Layer.merge(failingResources, layerDigest)),
         Effect.flip,
       )
 
-      assert.strictEqual(failure, cause)
+      assert.strictEqual(failure._tag, "MetadataIOError")
+      assert.strictEqual(failure.cause, cause)
       assert.equal(messageReads, 0)
     }),
 )

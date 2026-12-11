@@ -1,17 +1,32 @@
-import { TaggedError } from "effect/Data"
+import { flow, Match } from "effect"
+import {
+  optionalKey,
+  TaggedError,
+  String as Text,
+  Unknown,
+} from "effect/Schema"
 import { originalPlatformError } from "../shared/platform-error.js"
 
-export class ActionInputError extends TaggedError("ActionInputError")<{
-  message: string
-  cause?: unknown
-}> {}
+export class ActionInputError extends TaggedError<
+  ActionInputError,
+  { readonly brand: unique symbol }
+>()("ActionInputError", {
+  message: Text,
+  cause: optionalKey(Unknown),
+}) {}
 
-export class CommentDeliveryError extends TaggedError("CommentDeliveryError")<{
-  message: string
-  cause?: unknown
-}> {}
+export class CommentDeliveryError extends TaggedError<
+  CommentDeliveryError,
+  { readonly brand: unique symbol }
+>()("CommentDeliveryError", {
+  message: Text,
+  cause: optionalKey(Unknown),
+}) {}
 
-export const actionErrorMessage = (error: unknown) => {
-  const original = originalPlatformError(error)
-  return original instanceof Error ? original.message : String(original)
-}
+export const actionErrorMessage = flow(
+  originalPlatformError,
+  Match.type().pipe(
+    Match.when(Match.instanceOf(Error), (error) => error.message),
+    Match.orElse(String),
+  ),
+)

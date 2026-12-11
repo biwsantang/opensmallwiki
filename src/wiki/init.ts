@@ -1,12 +1,12 @@
 import { Effect, FileSystem, Match, Option, Path, Result } from "effect"
 import { filter, groupBy, map } from "effect/Array"
+import { SecureRandom } from "effect/crypto/SecureRandom"
 import { isNotNull } from "effect/Predicate"
 import { endsWith, includes, indexOf, slice } from "effect/String"
-import { randomUUID } from "node:crypto"
 import { nullIfNotFound } from "../shared/platform-error.js"
 import { decodeUtf8 } from "../shared/utf8.js"
 import { replaceInstruction } from "./node-instructions.js"
-import { InitError } from "./wiki.errors.js"
+import { InitError, InstructionIOError } from "./wiki.errors.js"
 
 const currentMarkers = {
   start: "<!-- OPENWIKI:START -->",
@@ -22,38 +22,35 @@ const blocks = {
   "CLAUDE.md": `${currentMarkers.start}\n@AGENTS.md\n${currentMarkers.end}`,
 }
 
-type InstructionName = keyof typeof blocks
-
 function updateInstructionText({
   content,
   name,
 }: {
   content: string
-  name: InstructionName
+  name: keyof typeof blocks
 }) {
   function findBlock(markers: { start: string; end: string }) {
     const begin = indexOf(content, markers.start)
     const finish = indexOf(content, markers.end)
 
-    if (Option.isNone(begin) && Option.isNone(finish)) {
-      return Result.succeed(Option.none())
-    }
-    return Option.product(begin, finish).pipe(
-      Option.filter(
-        ([start, end]) =>
-          end >= start &&
-          !includes(content, markers.start, start + markers.start.length) &&
-          !includes(content, markers.end, end + markers.end.length),
-      ),
-      Result.fromOption(() =>
-        InitError.make({
-          message: `${name} has malformed or duplicate Wiki markers`,
-        }),
-      ),
-      Result.map(([start, end]) =>
-        Option.some({ begin: start, end: end + markers.end.length }),
-      ),
-    )
+    return Option.isNone(begin) && Option.isNone(finish)
+      ? Result.succeed(Option.none())
+      : Option.product(begin, finish).pipe(
+          Option.filter(
+            ([start, end]) =>
+              end >= start &&
+              !includes(content, markers.start, start + markers.start.length) &&
+              !includes(content, markers.end, end + markers.end.length),
+          ),
+          Result.fromOption(() =>
+            InitError.make({
+              message: `${name} has malformed or duplicate Wiki markers`,
+            }),
+          ),
+          Result.map(([start, end]) =>
+            Option.some({ begin: start, end: end + markers.end.length }),
+          ),
+        )
   }
 
   return Result.gen(function* () {
@@ -85,7 +82,7 @@ const planInstruction = Effect.fn("planInstruction")(function* ({
   create,
 }: {
   root: string
-  name: InstructionName
+  name: keyof typeof blocks
   create: boolean
 }) {
   const fs = yield* FileSystem.FileSystem
@@ -105,30 +102,50 @@ const planInstruction = Effect.fn("planInstruction")(function* ({
     ),
   )
 
-  if (info === null) {
-    return create
-      ? ({ _tag: "Create", path, name, content: `${blocks[name]}\n` } as const)
-      : null
-  }
-
-  const bytes = yield* fs.readFile(path)
-
-  const previous = yield* Effect.try({
-    try: () => decodeUtf8({ bytes, bom: "preserve" }),
-    catch: (cause) => cause,
-  })
-
-  const content = yield* Effect.fromResult(
-    updateInstructionText({ content: previous, name }),
+  return yield* Match.value(info).pipe(
+    Match.when(null, () =>
+      Effect.succeed(
+        create
+          ? ({
+              _tag: "Create",
+              path,
+              name,
+              content: `${blocks[name]}\n`,
+            } as const)
+          : null,
+      ),
+    ),
+    Match.orElse((entry) =>
+      Effect.gen(function* () {
+        const bytes = yield* fs.readFile(path)
+        const previous = yield* Effect.try({
+          try: () => decodeUtf8({ bytes, bom: "preserve" }),
+          catch: (cause) =>
+            InstructionIOError.make({ operation: "decode", cause }),
+        })
+        const content = yield* Effect.fromResult(
+          updateInstructionText({ content: previous, name }),
+        )
+        const replacement = {
+          _tag: "Replace",
+          path,
+          name,
+          content,
+          mode: entry.mode & 0o777,
+        } as const
+        return replacement.content === previous
+          ? ({ _tag: "Preserve", name } as const)
+          : replacement
+      }),
+    ),
   )
-
-  const mode = info.mode & 0o777
-  return content === previous
-    ? ({ _tag: "Preserve", name } as const)
-    : ({ _tag: "Replace", path, name, content, mode } as const)
 })
 
-export const initEffect = Effect.fn("init")(function* (path: string) {
+export const initializeWiki = Effect.fn("init")(function* ({
+  path,
+}: {
+  path: string
+}) {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
   const root = yield* fs.realPath(paths.resolve(path))
@@ -165,7 +182,10 @@ export const initEffect = Effect.fn("init")(function* (path: string) {
     ],
     ({ name, content }) =>
       fs.writeFileString(paths.join(wiki, name), content, { flag: "wx" }).pipe(
-        Effect.as({ name: `openwiki/${name}`, outcome: "created" } as const),
+        Effect.as({
+          name: `openwiki/${name}`,
+          outcome: "created",
+        } as const),
         Effect.catchIf(
           (error) => error.reason._tag === "AlreadyExists",
           () =>
@@ -188,25 +208,18 @@ export const initEffect = Effect.fn("init")(function* (path: string) {
             .pipe(Effect.as({ name, outcome: "created" } as const)),
         Preserve: ({ name }) =>
           Effect.succeed({ name, outcome: "preserved" } as const),
-        Replace: ({ path: instructionPath, content, mode, name }) => {
-          const temporaryPath = paths.join(
-            root,
-            `.opensmallwiki-${randomUUID()}.tmp`,
-          )
-          return Effect.as(
-            Effect.tryPromise({
-              try: () =>
-                replaceInstruction({
-                  temporaryPath,
-                  targetPath: instructionPath,
-                  content,
-                  mode,
-                }),
-              catch: (cause) => cause,
-            }),
-            { name, outcome: "updated" } as const,
-          )
-        },
+        Replace: ({ path: instructionPath, content, mode, name }) =>
+          Effect.gen(function* () {
+            const random = yield* SecureRandom
+            const id = yield* random.uuidV4()
+            yield* replaceInstruction({
+              temporaryPath: paths.join(root, `.opensmallwiki-${id}.tmp`),
+              targetPath: instructionPath,
+              content,
+              mode,
+            })
+            return { name, outcome: "updated" } as const
+          }),
       }),
     ),
     { concurrency: 1 },
@@ -223,3 +236,5 @@ export const initEffect = Effect.fn("init")(function* (path: string) {
     updated: map(outcomes.updated ?? [], ({ name }) => name),
   }
 })
+
+export { initializeWiki as initEffect }

@@ -6,18 +6,21 @@ import {
 import { parseRepositoryEvidenceResource } from "../vendor/openwiki/resource.js"
 import type { EvidenceAdapter } from "./evidence.js"
 
-export const createEvidenceAdapter = (
-  error: (message: string) => Error,
-): EvidenceAdapter => ({
+export const createEvidenceAdapter = ({
+  error,
+}: {
+  error: (message: string) => Error
+}): EvidenceAdapter => ({
   parse: parseRepositoryEvidenceResource,
   parseLineVersion: (version) => Boolean(parseLineRangeVersion(version)),
   error,
-  resolve: async (root, resource, previousVersion) => {
-    const result = await new RepositoryEvidenceResolver({
-      rootDir: root,
-      openWikiIgnore: await OpenWikiIgnore.load(root),
-    }).resolve(resource, previousVersion)
-
-    return result?.evidence ?? null
-  },
+  resolve: (root, resource, previousVersion) =>
+    OpenWikiIgnore.load(root).then((openWikiIgnore) =>
+      new RepositoryEvidenceResolver({
+        rootDir: root,
+        openWikiIgnore,
+      })
+        .resolve(resource, previousVersion)
+        .then((result) => result?.evidence ?? null),
+    ),
 })

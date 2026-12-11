@@ -9,9 +9,12 @@ const options = {
   entryNames: "[name]",
   bundle: true,
   splitting: true,
-  external: ["yaml"],
   platform: "node",
   format: "esm",
+  // YAML's Node entry is CommonJS and requires the built-in process module.
+  banner: {
+    js: 'import { createRequire as nodeCreateRequire } from "node:module"; const require = nodeCreateRequire(import.meta.url);',
+  },
   target: "node22.19",
   minify: true,
   metafile: true,
@@ -24,8 +27,7 @@ const distribution = await build({
   outdir: distributionDirectory,
 })
 
-// The bundled Effect packages share this MIT license. Refuse a new bundled
-// dependency until its license is reviewed and included in the package.
+// Refuse a new bundled dependency until its license is reviewed and shipped.
 const bundled = new Set()
 for (const output of Object.values(distribution.metafile.outputs)) {
   for (const input of Object.keys(output.inputs)) {
@@ -33,37 +35,83 @@ for (const output of Object.values(distribution.metafile.outputs)) {
     if (parts[0] !== "node_modules") {
       continue
     }
-    bundled.add(parts[1].startsWith("@") ? `${parts[1]}/${parts[2]}` : parts[1])
+    const start = parts.lastIndexOf("node_modules") + 1
+    const end = start + (parts[start].startsWith("@") ? 2 : 1)
+    bundled.add(parts.slice(0, end).join("/"))
   }
 }
-const permitted = new Set([
-  "effect",
-  "@effect/platform-node",
-  "@effect/platform-node-shared",
+const licenses = new Map([
+  ["effect", "LICENSE.effect"],
+  ["@effect/platform-node", "LICENSE.effect"],
+  ["@effect/platform-node-shared", "LICENSE.effect"],
+  ["yaml", "LICENSE.yaml"],
 ])
-const license = await readFile(join(distributionDirectory, "LICENSE.effect"))
-async function verifyLicense(dependency) {
-  if (!permitted.has(dependency)) {
+const githubLicenseFiles = new Map([
+  ["@actions/github", "LICENSE.md"],
+  ["@actions/http-client", "LICENSE"],
+  ["@octokit/auth-token", "LICENSE"],
+  ["@octokit/core", "LICENSE"],
+  ["@octokit/endpoint", "LICENSE"],
+  ["@octokit/graphql", "LICENSE"],
+  ["@octokit/plugin-paginate-rest", "LICENSE"],
+  ["@octokit/plugin-rest-endpoint-methods", "LICENSE"],
+  ["@octokit/request", "LICENSE"],
+  ["@octokit/request-error", "LICENSE"],
+  ["before-after-hook", "LICENSE"],
+  ["content-type", "LICENSE"],
+  ["json-with-bigint", "LICENSE"],
+  ["tunnel", "LICENSE"],
+  ["undici", "LICENSE"],
+  ["universal-user-agent", "LICENSE.md"],
+])
+async function verifyLicense(directory) {
+  const dependency = directory.split(/(?:^|\/)node_modules\//u).at(-1)
+  const licenseName = licenses.get(dependency)
+  const githubLicense = githubLicenseFiles.get(dependency)
+  if (githubLicense !== undefined) {
+    const text = await readFile(join(root, directory, githubLicense), "utf8")
+    return `# ${dependency}\n\n${text.trimEnd()}\n`
+  }
+  if (licenseName === undefined) {
     throw new Error(
       `Review and include the license for bundled dependency: ${dependency}`,
     )
   }
-  const dependencyLicense = await readFile(
-    join(root, "node_modules", dependency, "LICENSE"),
-  )
+  const [license, dependencyLicense] = await Promise.all([
+    readFile(join(distributionDirectory, licenseName)),
+    readFile(join(root, directory, "LICENSE")),
+  ])
   if (!license.equals(dependencyLicense)) {
     throw new Error(
-      `Bundled license differs from LICENSE.effect: ${dependency}`,
+      `Bundled license differs from ${licenseName}: ${dependency}`,
     )
   }
 }
 
 // Reads can run concurrently; report failures in bundle order before writing.
 const licenseChecks = await Promise.allSettled([...bundled].map(verifyLicense))
+const githubNotices = new Set()
 for (const check of licenseChecks) {
   if (check.status === "rejected") {
     throw check.reason
   }
+  if (check.value !== undefined) {
+    githubNotices.add(check.value)
+  }
+}
+const githubNotice = [...githubNotices]
+  .sort((left, right) => {
+    if (left === right) {
+      return 0
+    }
+    return left < right ? -1 : 1
+  })
+  .join("\n")
+if (
+  githubNotice !==
+  (await readFile(join(distributionDirectory, "LICENSE.github"), "utf8"))
+) {
+  throw new Error("Bundled GitHub SDK licenses differ from dist/LICENSE.github")
 }
 
 await syncGenerated(

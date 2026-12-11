@@ -33,6 +33,8 @@ export default defineConfig({
       rules: {
         // Prefer named imports, as required by import/no-namespace.
         "arch/types-namespace-import": "off",
+        // Output and its contract tests may use typographic punctuation.
+        "arch/copy-dashes": "off",
         "arch/layout-arrow-body": "off",
         "arch/layout-call-arguments": "off",
         "arch/layout-key-value": "off",
@@ -42,6 +44,21 @@ export default defineConfig({
         "eslint-js/indent": "off",
         "eslint-js/padding-line-between-statements": "off",
         "effecttsgo/unstable-api-usage": "off"
+      },
+    },
+    {
+      files: ["tools/sync-generated.mjs"],
+      rules: {
+        // Stop at the first failed mutation before replacing the manifest.
+        "eslint/no-await-in-loop": "off",
+      },
+    },
+    {
+      files: ["src/**/tests/**", "tests/**"],
+      rules: {
+        // Fixtures name literal inputs and expected outputs.
+        "linteffect/no-string-sentinel-const": "off",
+        "effecttsgo/unstable-api-usage": "off",
       },
     },
   ],

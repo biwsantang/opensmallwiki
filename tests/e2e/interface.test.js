@@ -2,11 +2,11 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 import { join, resolve } from "node:path"
 
 test("CLI preserves package version output for JSON values", async (t) => {
-  const root = await makeTestDirectory("smallwiki-version-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-version-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   await cp(resolve("dist"), join(root, "dist"), { recursive: true })
   const cases = [
@@ -45,7 +45,7 @@ test("CLI preserves package version output for JSON values", async (t) => {
 })
 
 test("CLI text and JSON interface, initialization and materialized checks", async (t) => {
-  const root = await makeTestDirectory("smallwiki-interface-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-interface-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const cli = resolve("dist/cli.js")
   const run = (args, input) =>
@@ -207,7 +207,7 @@ test("CLI argument errors keep text and JSON streams and exit codes", () => {
 })
 
 test("init refuses symlink wiki and preserves preexisting files", async (t) => {
-  const root = await makeTestDirectory("smallwiki-init-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-init-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, "target"))
   await symlink(join(root, "target"), join(root, "openwiki"))
@@ -220,7 +220,7 @@ test("init refuses symlink wiki and preserves preexisting files", async (t) => {
 })
 
 test("init manages instruction blocks without changing other content", async (t) => {
-  const root = await makeTestDirectory("smallwiki-instructions-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-instructions-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const run = () =>
     spawnSync(process.execPath, [resolve("dist/cli.js"), "init", "--json"], {
@@ -259,7 +259,9 @@ test("init manages instruction blocks without changing other content", async (t)
 })
 
 test("init rejects malformed markers and instruction symlinks before writes", async (t) => {
-  const root = await makeTestDirectory("smallwiki-bad-instructions-")
+  const root = await makeTestDirectory({
+    prefix: "smallwiki-bad-instructions-",
+  })
   t.after(() => rm(root, { recursive: true, force: true }))
   const run = () =>
     spawnSync(process.execPath, [resolve("dist/cli.js"), "init"], {

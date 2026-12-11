@@ -22,12 +22,6 @@
   "bin": {
     "opensmallwiki": "./dist/cli.js"
   },
-  "dependencies": {
-    "yaml": "2.9.0"
-  },
-  "bundleDependencies": [
-    "yaml"
-  ],
   "scripts": {
     "prepare": "effect-tsgo patch --oxlint",
     "build": "node tools/build.mjs",
@@ -41,11 +35,13 @@
     "knip": "knip"
   },
   "devDependencies": {
+    "@actions/github": "9.1.1",
     "@cloudflare/oxlint-config": "0.2.0",
     "@effect/language-service": "0.87.5",
     "@effect/platform-node": "4.2.1",
     "@effect/tsgo": "0.76.2",
     "@effect/vitest": "4.2.1",
+    "@octokit/request-error": "7.1.2",
     "@opsydyn/oxlint-effect": "2.0.1",
     "@types/node": "26.6.11",
     "effect": "4.2.1",
@@ -56,6 +52,7 @@
     "oxlint-plugin-arch": "0.13.11",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "yaml": "2.9.0"
   }
 }

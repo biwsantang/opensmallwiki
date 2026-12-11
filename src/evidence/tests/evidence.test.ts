@@ -1,3 +1,6 @@
+import { layerDigest } from "@effect/platform-node/NodeCrypto"
+import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem"
+import { layer as nodePath } from "@effect/platform-node/NodePath"
 import { assert, it } from "@effect/vitest"
 import {
   Effect,
@@ -9,6 +12,7 @@ import {
   PlatformError,
   Schema,
 } from "effect"
+import { layerWebCrypto } from "effect/crypto/SecureRandom"
 import { pathToFileURL } from "node:url"
 import { expect, test, vi } from "vitest"
 import { scopedTestDirectory } from "../../../tests/support/effect-test-directory.js"
@@ -21,13 +25,16 @@ import {
   updateEffect,
 } from "../../claims/claims.js"
 import { applyDecisionsEffect } from "../../claims/decisions.js"
+import { ClaimsError } from "../../claims/error.js"
 import { liveSaveFiles } from "../../claims/save.js"
-import { nodeFiles } from "../../effect/node-files.js"
 import { errorMessage } from "../../shared/platform-error.js"
+import {
+  EvidenceExternalError,
+  unwrapEvidenceFailure,
+} from "../evidence.errors.js"
 import {
   evidenceIssuesEffect,
   EvidenceRepository,
-  isEvidenceExternalError,
   resolveEvidenceEffect,
   safePathEffect,
   supportedEvidence,
@@ -36,6 +43,12 @@ import type { UpdateAdapter } from "../../types/claims.types.js"
 import type { EvidenceAdapter } from "../../types/evidence.types.js"
 
 const directoryOptions = { prefix: "effect-evidence-" }
+const claimsTestPlatform = [
+  nodeFileSystem,
+  nodePath,
+  layerWebCrypto,
+  layerDigest,
+] as const
 
 const hash = `repo-file-v1:sha256:${EffectString.repeat("a", 64)}`
 
@@ -54,6 +67,13 @@ const testRepository = (overrides: Partial<EvidenceAdapter> = {}) =>
       ...overrides,
     }),
   )
+
+const pageReadTestLayers = [
+  nodeFileSystem,
+  nodePath,
+  layerDigest,
+  testRepository(),
+] as const
 
 it.effect("applies sparse decisions without mutating the existing claims", () =>
   Effect.provide(
@@ -95,6 +115,10 @@ it.effect("applies sparse decisions without mutating the existing claims", () =>
       assert.deepStrictEqual(result.claims[0], old[0])
       assert.strictEqual(result.claims[1].statement, "after")
       assert.strictEqual(result.claims[2].id, result.summary.added[0])
+      assert.match(
+        result.claims[2].id,
+        /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/u,
+      )
       assert.deepStrictEqual(result.summary.revised, ["revise"])
       assert.deepStrictEqual(result.summary.retracted, ["remove"])
       assert.strictEqual(old[1].statement, "before")
@@ -135,7 +159,9 @@ it.effect("applies sparse decisions without mutating the existing claims", () =>
       assert.strictEqual(reads, 4)
     }),
     [
-      nodeFiles,
+      nodeFileSystem,
+      nodePath,
+      layerWebCrypto,
       testRepository({
         resolve: (_root, resource) =>
           Promise.resolve({ resource, version: hash }),
@@ -192,7 +218,10 @@ test("treats parser and version-check exceptions as unsupported evidence", () =>
     parse: () => ({
       path: "file",
       get range() {
-        throw new Error("range unavailable")
+        throw ClaimsError.make({
+          message: "range unavailable",
+          code: "invalid",
+        })
       },
     }),
   }
@@ -200,7 +229,10 @@ test("treats parser and version-check exceptions as unsupported evidence", () =>
     ...evidenceAdapter,
     parse: () => ({ path: "file", range: true }),
     parseLineVersion: () => {
-      throw new Error("version unavailable")
+      throw ClaimsError.make({
+        message: "version unavailable",
+        code: "invalid",
+      })
     },
   }
 
@@ -212,7 +244,10 @@ test("treats parser and version-check exceptions as unsupported evidence", () =>
       item: {
         resource: item.resource,
         get version(): string {
-          throw new Error("version field unavailable")
+          throw ClaimsError.make({
+            message: "version field unavailable",
+            code: "invalid",
+          })
         },
       },
       adapter: evidenceAdapter,
@@ -422,7 +457,7 @@ it.effect("update validates before writes and returns saved summary", () =>
       const checked = yield* Effect.provide(checkEffect(target), pageLayer)
       assert.strictEqual(checked.status, "ok")
     }),
-    nodeFiles,
+    [...claimsTestPlatform],
   ),
 )
 
@@ -451,7 +486,12 @@ it.effect("rejects invalid decision shapes before looking up the page", () => {
       expect(realPath).not.toHaveBeenCalled()
     }),
     [
-      liveSaveFiles,
+      Layer.provide(
+        liveSaveFiles,
+        Layer.merge(Layer.succeed(FileSystem.FileSystem, fs), layerWebCrypto),
+      ),
+      layerDigest,
+      layerWebCrypto,
       testRepository(),
       Path.layer,
       Layer.succeed(FileSystem.FileSystem, fs),
@@ -492,7 +532,7 @@ it.effect("reads and checks pages and rejects malformed sidecars", () =>
       const changed = yield* checkEffect(target)
       assert.deepStrictEqual(changed.issues, [{ code: "page_changed" }])
     }),
-    Layer.merge(nodeFiles, testRepository()),
+    [...pageReadTestLayers],
   ),
 )
 
@@ -512,12 +552,14 @@ it.effect(
           module: "FileSystem",
           method: "readFile",
           pathOrDescriptor: "/file",
+          // oxlint-disable-next-line arch/code-constructor -- Evidence issues recover the original host error message.
           cause: new Error("host failure"),
         })
         const resolve = vi
           .fn<EvidenceAdapter["resolve"]>()
           .mockResolvedValueOnce({ resource: "repo://current", version: hash })
           .mockResolvedValueOnce(changed)
+          // oxlint-disable-next-line arch/code-constructor -- Exercise a raw native rejection alongside object and primitive reasons.
           .mockRejectedValueOnce(new Error("missing"))
           .mockRejectedValueOnce({ message: "object failure" })
           .mockRejectedValueOnce("primitive failure")
@@ -605,7 +647,7 @@ it.effect(
           },
         ])
       }),
-      nodeFiles,
+      Layer.merge(nodeFileSystem, nodePath),
     ),
 )
 
@@ -616,18 +658,14 @@ it.effect("retains external resolver failures without inspecting them", () =>
       yield* fs.writeFileString(join(root, "file"), "data")
       const accessor = Object.defineProperty({}, "message", {
         get() {
-          throw new Error("message was read")
+          assert.fail("message was read")
         },
       })
       const revoked = Proxy.revocable({}, {})
       revoked.revoke()
 
-      assert.isFalse(
-        isEvidenceExternalError({
-          _tag: "EvidenceExternalError",
-          cause: accessor,
-        }),
-      )
+      const lookalike = { _tag: "EvidenceExternalError", cause: accessor }
+      assert.strictEqual(unwrapEvidenceFailure(lookalike), lookalike)
 
       const resolve = vi
         .fn<EvidenceAdapter["resolve"]>()
@@ -649,13 +687,19 @@ it.effect("retains external resolver failures without inspecting them", () =>
       ]) {
         resolve.mockRejectedValueOnce(cause)
         const result = yield* captureFailure
-        assert.ok(isEvidenceExternalError(result))
-        assert.strictEqual(result._tag, "EvidenceExternalError")
-        assert.isTrue(Object.hasOwn(result, "cause"))
-        assert.strictEqual(result.cause, cause)
+        const failure = Match.value(result).pipe(
+          Match.when(Match.instanceOf(EvidenceExternalError), (error) => error),
+          Match.orElse(() =>
+            assert.fail("expected an external evidence failure"),
+          ),
+        )
+        // oxlint-disable-next-line effecttsgo/prefer-effect-record -- Verify that the Schema error instance owns its cause.
+        assert.isTrue(Object.hasOwn(failure, "cause"))
+        assert.strictEqual(failure.cause, cause)
+        assert.strictEqual(unwrapEvidenceFailure(failure), cause)
       }
     }),
-    nodeFiles,
+    Layer.merge(nodeFileSystem, nodePath),
   ),
 )
 
@@ -716,6 +760,6 @@ it.effect("rejects unsafe paths and symlinks before invoking resolver", () =>
         undefined,
       )
     }),
-    nodeFiles,
+    Layer.merge(nodeFileSystem, nodePath),
   ),
 )

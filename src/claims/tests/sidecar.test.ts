@@ -11,6 +11,7 @@ import {
 import { vi } from "vitest"
 import { fileInfo } from "../../../tests/support/file-info.js"
 import { EvidenceRepository } from "../../evidence/evidence.js"
+import { ClaimsError } from "../error.js"
 import {
   pagePartsEffect,
   readSidecarEffect,
@@ -66,7 +67,7 @@ it.effect(
     const adapter = EvidenceRepository.of({
       parse: () => ({ path: "file" }),
       parseLineVersion: () => false,
-      error: (message) => new Error(message),
+      error: (message) => ClaimsError.make({ message, code: "invalid" }),
       resolve: () => Promise.resolve(null),
     })
     const checks = Effect.gen(function* () {
@@ -82,13 +83,15 @@ it.effect(
           ["/openwiki/guide/INDEX.md", "Structural pages do not own Claims"],
         ] as const,
         ([page, message]) =>
-          pagePartsEffect(page).pipe(
+          pagePartsEffect({ page }).pipe(
             Effect.flip,
             Effect.map((error) => assert.strictEqual(error.message, message)),
           ),
         { concurrency: 1, discard: true },
       )
-      const value = yield* pagePartsEffect("/openwiki/guide/start here.md")
+      const value = yield* pagePartsEffect({
+        page: "/openwiki/guide/start here.md",
+      })
       assert.deepStrictEqual(value, ["guide", "start here.md"])
     })
     return Effect.provideService(checks, EvidenceRepository, adapter)
@@ -98,6 +101,7 @@ it.effect(
 it.effect(
   "handles missing and unreadable sidecars through the injected filesystem",
   () => {
+    // oxlint-disable-next-line arch/code-constructor -- Preserve the native read failure and its OS code.
     const cause = Object.assign(new Error("EACCES: permission denied"), {
       code: "EACCES",
     })
@@ -170,7 +174,7 @@ it.effect(
         messages.push(message)
         return message === `Cannot read sidecar: ${decoderMessage}`
           ? expected
-          : new Error(message)
+          : ClaimsError.make({ message, code: "invalid" })
       },
       resolve: () => Promise.resolve(null),
     })
@@ -179,30 +183,38 @@ it.effect(
       Layer.succeed(FileSystem.FileSystem, fs),
     )
     const checks = Effect.gen(function* () {
-      const value = yield* readSidecarEffect("/missing")
+      const value = yield* readSidecarEffect({ path: "/missing" })
       assert.isNull(value)
-      const removed = yield* readSidecarEffect("/removed")
+      const removed = yield* readSidecarEffect({ path: "/removed" })
       assert.isNull(removed)
-      const directory = yield* Effect.flip(readSidecarEffect("/directory"))
+      const directory = yield* Effect.flip(
+        readSidecarEffect({ path: "/directory" }),
+      )
       assert.strictEqual(directory.message, "Sidecar must be a regular file")
-      const error = yield* Effect.flip(readSidecarEffect("/unreadable"))
+      const error = yield* Effect.flip(
+        readSidecarEffect({ path: "/unreadable" }),
+      )
       assert.strictEqual(
         error.message,
         "Cannot read sidecar: EACCES: permission denied",
       )
       const unreadableDuringRead = yield* Effect.flip(
-        readSidecarEffect("/unreadable-during-read"),
+        readSidecarEffect({ path: "/unreadable-during-read" }),
       )
       assert.strictEqual(unreadableDuringRead.message, error.message)
-      const invalid = yield* Effect.flip(readSidecarEffect("/invalid"))
+      const invalid = yield* Effect.flip(
+        readSidecarEffect({ path: "/invalid" }),
+      )
       assert.strictEqual(invalid, expected)
-      const duplicate = yield* Effect.flip(readSidecarEffect("/duplicate-keys"))
+      const duplicate = yield* Effect.flip(
+        readSidecarEffect({ path: "/duplicate-keys" }),
+      )
       assert.strictEqual(
         duplicate.message,
         "Cannot read sidecar: Duplicate JSON property",
       )
       const invalidSidecar = yield* Effect.flip(
-        readSidecarEffect("/invalid-sidecar"),
+        readSidecarEffect({ path: "/invalid-sidecar" }),
       )
       assert.strictEqual(invalidSidecar.message, "Invalid sidecar")
       assert.deepStrictEqual(messages, [

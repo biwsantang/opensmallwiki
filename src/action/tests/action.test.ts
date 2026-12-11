@@ -1,20 +1,30 @@
+import { layerDigest } from "@effect/platform-node/NodeCrypto"
+import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem"
 import {
+  layer as nodePath,
   layerPosix as posixPathLayer,
   layerWin32 as windowsPathLayer,
 } from "@effect/platform-node/NodePath"
 import { assert, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, PlatformError } from "effect"
+import { Effect, FileSystem, Layer, PlatformError } from "effect"
 import { map } from "effect/Array"
 import { vi } from "vitest"
 import { scopedTestDirectory } from "../../../tests/support/effect-test-directory.js"
 import { fileInfo } from "../../../tests/support/file-info.js"
 import { requestUrl } from "../../../tests/support/request-url.js"
-import { nodeFiles } from "../../effect/node-files.js"
 import { actionEffect } from "../action.js"
-import type { ActionReport } from "../../types/action.types.js"
+import type {
+  ActionDependencies,
+  ActionReport,
+} from "../../types/action.types.js"
 
-const checkOk = () =>
-  Effect.succeed<ActionReport>({ status: "ok", pagesChecked: 1, issues: [] })
+const actionTestPlatform = [nodeFileSystem, nodePath, layerDigest] as const
+
+const checkOk = Effect.sync<ActionReport>(() => ({
+  status: "ok",
+  pagesChecked: 1,
+  issues: [],
+}))
 
 function outputFixture() {
   const write = vi.fn<FileSystem.FileSystem["writeFileString"]>(
@@ -27,6 +37,73 @@ function outputFixture() {
   })
   return { fs, write }
 }
+
+it.effect.each([undefined, ""])(
+  "rejects a missing workspace path (%s)",
+  (workspace) =>
+    Effect.gen(function* () {
+      const realPath = vi.fn<FileSystem.FileSystem["realPath"]>()
+      const fs = FileSystem.makeNoop({ realPath })
+      const error = vi.fn<(message: string) => void>()
+      const log = vi.fn<(message: string) => void>()
+      const checkWiki = vi.fn<ActionDependencies<never>["checkWiki"]>(
+        () => checkOk,
+      )
+      const action = actionEffect({
+        env: { GITHUB_WORKSPACE: workspace },
+        deps: { checkWiki, log, error },
+      })
+      const code = yield* action.pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provide(Layer.merge(posixPathLayer, layerDigest)),
+      )
+
+      assert.strictEqual(code, 1)
+      expect(realPath).not.toHaveBeenCalled()
+      expect(checkWiki).not.toHaveBeenCalled()
+      expect(error).toHaveBeenCalledExactlyOnceWith(
+        "Wiki check error: GITHUB_WORKSPACE is missing",
+      )
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        '{"status":"error","pagesChecked":0,"issues":[]}',
+      )
+    }),
+)
+
+it.effect.each([undefined, ""])(
+  "reports a missing PR event path (%s) without reading it",
+  (eventPath) =>
+    Effect.gen(function* () {
+      const readFile = vi.fn<FileSystem.FileSystem["readFile"]>()
+      const error = vi.fn<(message: string) => void>()
+      const { fs, write } = outputFixture()
+      const action = actionEffect({
+        env: {
+          GITHUB_WORKSPACE: "/workspace",
+          GITHUB_OUTPUT: "/runner/output",
+          GITHUB_EVENT_PATH: eventPath,
+          GITHUB_EVENT_NAME: "pull_request",
+          INPUT_COMMENT: "true",
+        },
+        deps: { checkWiki: () => checkOk, log: () => undefined, error },
+      })
+      const code = yield* action.pipe(
+        Effect.provideService(FileSystem.FileSystem, { ...fs, readFile }),
+        Effect.provide(Layer.merge(posixPathLayer, layerDigest)),
+      )
+
+      assert.strictEqual(code, 0)
+      expect(readFile).not.toHaveBeenCalled()
+      expect(error).toHaveBeenCalledExactlyOnceWith(
+        "::warning::OpenSmallWiki could not post the PR comment: GITHUB_EVENT_PATH is missing",
+      )
+      expect(write).toHaveBeenCalledExactlyOnceWith(
+        "/runner/output",
+        "status=ok\npages-checked=1\nerror-count=0\nwarning-count=0\ncomment-status=failed\n",
+        { flag: "a" },
+      )
+    }),
+)
 
 it.effect("reports a malformed PR event without failing the wiki check", () =>
   Effect.provide(
@@ -43,20 +120,20 @@ it.effect("reports a malformed PR event without failing the wiki check", () =>
       yield* fs.writeFileString(output, "")
       const error = vi.fn<(message: string) => void>()
       const log = vi.fn<(message: string) => void>()
-      const action = actionEffect(
-        {
+      const action = actionEffect({
+        env: {
           GITHUB_WORKSPACE: workspace,
           GITHUB_OUTPUT: output,
           GITHUB_EVENT_PATH: event,
           GITHUB_EVENT_NAME: "pull_request",
           INPUT_COMMENT: "true",
         },
-        {
-          checkWiki: checkOk,
+        deps: {
+          checkWiki: () => checkOk,
           log,
           error,
         },
-      )
+      })
       const code = yield* action
 
       assert.strictEqual(code, 0)
@@ -71,7 +148,7 @@ it.effect("reports a malformed PR event without failing the wiki check", () =>
       const outputText = yield* fs.readFileString(output)
       assert.include(outputText, "comment-status=failed")
     }),
-    nodeFiles,
+    [...actionTestPlatform],
   ),
 )
 
@@ -90,19 +167,19 @@ it.effect.each([
       realPath: (path) => Effect.succeed(path),
       readFile: () => Effect.succeed(Buffer.from(event)),
     })
-    const action = actionEffect(
-      {
+    const action = actionEffect({
+      env: {
         GITHUB_WORKSPACE: "/workspace",
         GITHUB_EVENT_PATH: "/runner/event",
         GITHUB_EVENT_NAME: "pull_request",
         GITHUB_REPOSITORY: "a/b",
         INPUT_COMMENT: "true",
       },
-      { checkWiki: checkOk, log: () => undefined, error },
-    )
+      deps: { checkWiki: () => checkOk, log: () => undefined, error },
+    })
     const code = yield* action.pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provide(posixPathLayer),
+      Effect.provide(Layer.merge(posixPathLayer, layerDigest)),
     )
     assert.strictEqual(code, 0)
     assert.deepStrictEqual(error.mock.calls, [
@@ -120,13 +197,10 @@ it.effect.each([
   { event: '{"pull_request":{"number":null},"number":1}', number: 1 },
 ])(
   "keeps comment delivery failures nonfatal and reports them for $event",
-  ({ event, number }, { onTestFinished }) => {
+  ({ event, number }) => {
     const fetchMock = vi
-      .spyOn(globalThis, "fetch")
+      .fn<typeof fetch>()
       .mockResolvedValue(new Response("", { status: 403 }))
-    onTestFinished(() => {
-      fetchMock.mockRestore()
-    })
     return Effect.gen(function* () {
       const error = vi.fn<(message: string) => void>()
       const log = vi.fn<(message: string) => void>()
@@ -140,8 +214,8 @@ it.effect.each([
         writeFileString: write,
       })
 
-      const action = actionEffect(
-        {
+      const action = actionEffect({
+        env: {
           GITHUB_WORKSPACE: "/workspace",
           GITHUB_OUTPUT: "/runner/output",
           GITHUB_EVENT_PATH: "/runner/event",
@@ -151,20 +225,21 @@ it.effect.each([
           INPUT_COMMENT_ON: "always",
           INPUT_GITHUB_TOKEN: "token",
         },
-        {
-          checkWiki: checkOk,
+        deps: {
+          checkWiki: () => checkOk,
+          commentRequest: fetchMock,
           log,
           error,
         },
-      )
+      })
       const code = yield* action.pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provide(posixPathLayer),
+        Effect.provide(Layer.merge(posixPathLayer, layerDigest)),
       )
 
       assert.strictEqual(code, 0)
       assert.deepStrictEqual(
-        map(fetchMock.mock.calls, ([input]) => requestUrl(input)),
+        map(fetchMock.mock.calls, ([input]) => requestUrl({ input })),
         [
           "https://api.github.com/user",
           `https://api.github.com/repos/a/b/issues/${number}/comments?per_page=100&page=1`,
@@ -212,23 +287,24 @@ it.effect.each([
               module: "FileSystem",
               method: "writeFileString",
               pathOrDescriptor: path,
+              // oxlint-disable-next-line arch/code-constructor -- Runner write failures format the original host Error.
               cause: new Error("append denied"),
             }),
           )
         : Effect.void,
     )
 
-    const action = actionEffect(
-      {
+    const action = actionEffect({
+      env: {
         GITHUB_WORKSPACE: "/workspace",
         GITHUB_OUTPUT: "/runner/output",
         GITHUB_STEP_SUMMARY: "/runner/summary",
       },
-      { checkWiki: checkOk, log, error },
-    )
+      deps: { checkWiki: () => checkOk, log, error },
+    })
     const code = yield* action.pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provide(posixPathLayer),
+      Effect.provide(Layer.merge(posixPathLayer, layerDigest)),
     )
 
     assert.strictEqual(code, exitCode)
@@ -287,23 +363,23 @@ it.effect.each([
       const error = vi.fn<(message: string) => void>()
       const { fs, write } = outputFixture()
 
-      const action = actionEffect(
-        {
+      const action = actionEffect({
+        env: {
           GITHUB_WORKSPACE: "/workspace",
           GITHUB_OUTPUT: "/runner/output",
           INPUT_FAIL_ON: failOn,
           INPUT_COMMENT: comment,
           INPUT_COMMENT_ON: commentOn,
         },
-        {
+        deps: {
           checkWiki: () => Effect.die("unexpected check"),
           log: () => undefined,
           error,
         },
-      )
+      })
       const code = yield* action.pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provide(posixPathLayer),
+        Effect.provide(Layer.merge(posixPathLayer, layerDigest)),
       )
 
       assert.strictEqual(code, 1)
@@ -337,21 +413,21 @@ it.effect(
             writes.push(path)
           }),
       })
-      const action = actionEffect(
-        {
+      const action = actionEffect({
+        env: {
           GITHUB_WORKSPACE: String.raw`C:\workspace`,
           GITHUB_OUTPUT: output,
           GITHUB_STEP_SUMMARY: summary,
         },
-        {
+        deps: {
           checkWiki: () => Effect.die("unexpected check"),
           log: () => undefined,
           error: (value) => errors.push(value),
         },
-      )
+      })
       const code = yield* action.pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provide(windowsPathLayer),
+        Effect.provide(Layer.merge(windowsPathLayer, layerDigest)),
       )
 
       assert.strictEqual(code, 1)
@@ -369,15 +445,15 @@ it.effect("treats empty Action inputs as their defaults", () =>
     const fs = FileSystem.makeNoop({
       realPath: (path) => Effect.succeed(path),
     })
-    const action = actionEffect(
-      {
+    const action = actionEffect({
+      env: {
         GITHUB_WORKSPACE: "/workspace",
         INPUT_ROOT: "",
         INPUT_FAIL_ON: "",
         INPUT_COMMENT: "",
         INPUT_COMMENT_ON: "",
       },
-      {
+      deps: {
         checkWiki: (root) => {
           checked.push(root)
           return Effect.succeed({
@@ -389,10 +465,10 @@ it.effect("treats empty Action inputs as their defaults", () =>
         log: () => undefined,
         error: (value) => errors.push(value),
       },
-    )
+    })
     const code = yield* action.pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provide(posixPathLayer),
+      Effect.provide(Layer.merge(posixPathLayer, layerDigest)),
     )
     assert.strictEqual(code, 1)
     assert.deepStrictEqual(checked, ["/workspace"])
@@ -403,6 +479,7 @@ it.effect("treats empty Action inputs as their defaults", () =>
 it.effect("preserves external check failures in Action output", () =>
   Effect.gen(function* () {
     let reads = 0
+    // oxlint-disable-next-line arch/code-constructor -- Read the message accessor on a native check failure.
     const failure = new Error()
     Object.defineProperty(failure, "message", {
       get() {
@@ -429,12 +506,13 @@ it.effect("preserves external check failures in Action output", () =>
       module: "FileSystem",
       method: "readFile",
       pathOrDescriptor: "/wiki",
+      // oxlint-disable-next-line arch/code-constructor -- Unwrap the native cause in the platform failure.
       cause: new Error("host failure"),
     })
 
     const taggedExternal = {
       _tag: "ActionCheckError",
-      cause: new Error("not the external message"),
+      cause: { message: "not the external message" },
       toString: () => "external tag",
     }
 
@@ -449,17 +527,17 @@ it.effect("preserves external check failures in Action output", () =>
       const errors: Array<string> = []
       const logs: Array<string> = []
 
-      const action = actionEffect(
-        { GITHUB_WORKSPACE: "/workspace" },
-        {
+      const action = actionEffect({
+        env: { GITHUB_WORKSPACE: "/workspace" },
+        deps: {
           checkWiki: () => Effect.fail(cause),
           log: (value) => logs.push(value),
           error: (value) => errors.push(value),
         },
-      )
+      })
       const code = yield* action.pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provide(posixPathLayer),
+        Effect.provide(Layer.merge(posixPathLayer, layerDigest)),
       )
 
       assert.strictEqual(code, 1)

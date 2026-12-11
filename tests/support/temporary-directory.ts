@@ -1,12 +1,17 @@
-import { mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem"
+import { Config, ConfigProvider, Effect, FileSystem } from "effect"
 
-export function testDirectoryParent(): string | undefined {
-  const override = process.env.OPENCODE_TEST_TMP ?? ""
-  return override.length === 0 ? undefined : override
-}
+export const testDirectoryParent = Config.String("OPENCODE_TEST_TMP").pipe(
+  Config.withDefault(""),
+  Config.map((directory) => (directory.length === 0 ? undefined : directory)),
+)
 
-export function makeTestDirectory(prefix: string): Promise<string> {
-  return mkdtemp(join(testDirectoryParent() ?? tmpdir(), prefix))
-}
+export const createTestDirectory = Effect.fn("createTestDirectory")(function* ({
+  prefix,
+}: {
+  prefix: string
+}) {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* testDirectoryParent.parse(ConfigProvider.fromEnv())
+  return yield* fs.makeTempDirectory({ directory, prefix })
+}, Effect.provide(nodeFileSystem))

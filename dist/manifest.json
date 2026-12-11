@@ -1,10 +1,8 @@
 {
   "schemaVersion": 1,
   "files": {
-    "action.js": "61fb00212c697e6591eff3262ffb04c83e0e97d7421581bbd6759b6dbae8724e",
-    "chunk-3HYZX2QQ.js": "2b3e916219820430a9dcbf47c0fdcbbafc49f4fd7168054c86281556a171e2ef",
-    "chunk-7W34HSGC.js": "825887874b55ff4cc291bd201390e9e5d6b9b0748b81c2d0d78d73f940d819ac",
-    "cli.js": "60ead9836632bc76e09685c1cae792245e5c836e24c6bc48f159e340f48f46ce",
-    "metadata-IVQSQZK4.js": "90319eacaa8604e108684ac31b10c40b4bddec9b7dfe8f0730b34e4f4511a852"
+    "action.js": "6571a8cb1a69c567c3a2dcd31afaa9d4cd405326c7aea33f58452a0d8e0433ef",
+    "chunk-RSKTJYCY.js": "eb0f43a7101e0861fd07619b41351956d1bd0c09802397d740d08632b949cb07",
+    "cli.js": "7f329f9c501d33b770cd618c976b1c2f81d69ab15129c80ff4d6ff59a05e2b6f"
   }
 }

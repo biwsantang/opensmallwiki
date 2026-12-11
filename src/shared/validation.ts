@@ -1,5 +1,5 @@
 import { contains, every } from "effect/Array"
-import { isObject } from "effect/Predicate"
+import { compose, isObject } from "effect/Predicate"
 import { keys } from "effect/Record"
 import {
   is,
@@ -9,6 +9,7 @@ import {
   String as StringSchema,
 } from "effect/Schema"
 import { toLowerCase, trim } from "effect/String"
+import type { Refinement } from "effect/Predicate"
 
 const structuralPages = ["index.md", "log.md", "instructions.md"]
 
@@ -20,7 +21,7 @@ export const claimText = is(
       (value) =>
         value.length > 0 &&
         trim(value) === value &&
-        !containsAsciiControl(value),
+        !containsAsciiControl({ value }),
     ),
   ),
 )
@@ -30,21 +31,17 @@ const nonemptyTextSchema = StringSchema.check(
 )
 export const nonemptyText = is(nonemptyTextSchema)
 
-const objectRecordSchema = ObjectKeyword.pipe(refine(isObject))
+export const objectRecordSchema = ObjectKeyword.pipe(refine(isObject))
 export const isRecord = is(objectRecordSchema)
 
-export const isStructuralPage = (filename: string): boolean =>
+export const isStructuralPage = ({ filename }: { filename: string }): boolean =>
   contains(structuralPages, toLowerCase(filename))
 
-export const containsAsciiControl = (value: string): boolean =>
+export const containsAsciiControl = ({ value }: { value: string }): boolean =>
   asciiControl.test(value)
 
-export const hasOnlyKeys = <const Key extends string>(
-  value: unknown,
-  allowed: ReadonlyArray<Key>,
-): value is Partial<Record<Key, unknown>> => {
-  const allowedKeys: ReadonlyArray<string> = allowed
-  return (
-    isRecord(value) && every(keys(value), (key) => allowedKeys.includes(key))
+export const hasOnlyKeys = ({ allowed }: { allowed: ReadonlyArray<string> }) =>
+  compose<Refinement.In<typeof isRecord>, Refinement.Out<typeof isRecord>>(
+    isRecord,
+    (value) => every(keys(value), (key) => allowed.includes(key)),
   )
-}

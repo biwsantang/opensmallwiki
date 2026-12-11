@@ -1,3 +1,5 @@
+import type { parseRepositoryEvidenceResource } from "../vendor/openwiki/resource.js"
+
 export interface Evidence {
   resource: string
   version: string
@@ -18,8 +20,12 @@ export interface EvidenceIssue {
   message?: string
 }
 
-export interface EvidenceAdapter {
-  parse(resource: string): { path: string; range?: unknown }
+export interface EvidenceAdapter<
+  Range = NonNullable<
+    ReturnType<typeof parseRepositoryEvidenceResource>["range"]
+  >,
+> {
+  parse(resource: string): { path: string; range?: Range }
   parseLineVersion(version: string): boolean
   resolve(
     root: string,

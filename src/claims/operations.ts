@@ -1,89 +1,86 @@
-import { Effect, Layer } from "effect"
-import { nodeFiles } from "../effect/node-files.js"
-import {
-  EvidenceRepository,
-  isEvidenceExternalError,
-} from "../evidence/evidence.js"
+import { Effect, Match, pipe } from "effect"
+import { identity } from "effect/Function"
+import { unwrapEvidenceFailure } from "../evidence/evidence.errors.js"
+import { EvidenceRepository } from "../evidence/evidence.js"
 import { originalPlatformError } from "../shared/platform-error.js"
-import { readProperty } from "../shared/property.js"
+import { formatPropertyValue, readProperty } from "../shared/property.js"
 import {
   formatRepositoryEvidenceResource,
   parseRepositoryEvidenceResource,
 } from "../vendor/openwiki/resource.js"
 import {
-  checkEffect,
-  evidenceAdapter,
-  isPackageVersionError,
-  showEffect,
-  updateEffect,
-} from "./claims.js"
+  ClaimsOperationFailure,
+  isMetadataIOError,
+  PackageVersionError,
+  unwrapSaveFailure,
+} from "./claims.errors.js"
+import { evidenceAdapter, updateEffect } from "./claims.js"
 import { ClaimsError } from "./error.js"
-import { isSaveFailure, liveSaveFiles } from "./save.js"
+import { projectMetadata, RepositoryResources } from "./metadata.js"
+import { claimsPageReader } from "./page-reader.js"
 import type { UpdateAdapter } from "../types/claims.types.js"
-
-const updateServices = Layer.merge(liveSaveFiles, nodeFiles)
-
-export const claimsPageReader = {
-  show: (root: string, page: string) =>
-    showEffect({ root, page }).pipe(
-      Effect.provideService(EvidenceRepository, evidenceAdapter),
-      Effect.mapError(originalPlatformError),
-    ),
-  check: (root: string, page: string) =>
-    checkEffect({ root, page }).pipe(
-      Effect.provideService(EvidenceRepository, evidenceAdapter),
-      Effect.mapError(originalPlatformError),
-    ),
-}
-
-const show = (root: string, page: string) =>
-  claimsPageReader.show(root, page).pipe(Effect.provide(nodeFiles))
-
-const check = (root: string, page: string) =>
-  claimsPageReader.check(root, page).pipe(Effect.provide(nodeFiles))
-
-const projectMetadata = Effect.fnUntraced(function* (
-  ...args: Parameters<UpdateAdapter["projectMetadata"]>
-) {
-  const { projectMetadataEffect, RepositoryResources } =
-    yield* Effect.tryPromise({
-      try: () => import("./metadata.js"),
-      catch: (cause) => cause,
-    })
-  return yield* Effect.provideService(
-    projectMetadataEffect(...args),
-    RepositoryResources,
-    {
-      parse: parseRepositoryEvidenceResource,
-      format: formatRepositoryEvidenceResource,
-    },
-  )
-})
+import type {
+  FrontmatterValidationError,
+  MetadataIOError,
+} from "./claims.errors.js"
+import type { Digest } from "effect/crypto/Digest"
 
 export function createClaimsOperations(packageJsonUrl: URL) {
-  const adapter: UpdateAdapter = {
+  const adapter: UpdateAdapter<
+    FrontmatterValidationError | MetadataIOError,
+    Digest
+  > = {
     packageJsonUrl,
-    projectMetadata,
-    uncertain: (error) =>
-      new ClaimsError(
-        `Save outcome uncertain; inspect page and sidecar before retrying: ${readProperty({ source: error, key: "message" })}`,
-        "uncertain",
+    projectMetadata: (bytes, page, claims, event) =>
+      projectMetadata({ bytes, page, claims, event }).pipe(
+        Effect.provideService(RepositoryResources, {
+          parse: parseRepositoryEvidenceResource,
+          format: formatRepositoryEvidenceResource,
+        }),
       ),
+    uncertain: (error) => {
+      const message = readProperty({
+        source: error,
+        key: "message",
+        required: true,
+      })
+      return ClaimsError.make({
+        message: `Save outcome uncertain; inspect page and sidecar before retrying: ${formatPropertyValue(
+          message,
+        )}`,
+        code: "uncertain",
+      })
+    },
   }
 
-  const update = (root: string, page: string, decisions: unknown) =>
+  const update = (
+    root: string,
+    page: string,
+    decisions: Parameters<typeof updateEffect>[0]["decisions"],
+  ) =>
     updateEffect({ root, page, decisions, adapter }).pipe(
-      Effect.catchIf(isPackageVersionError, (error) =>
-        Effect.fail(error.cause),
-      ),
-      Effect.catchIf(isEvidenceExternalError, (error) =>
-        Effect.fail(error.cause),
-      ),
       Effect.provideService(EvidenceRepository, evidenceAdapter),
-      Effect.provide(updateServices),
-      Effect.catchIf(isSaveFailure, (error) => Effect.fail(error.cause)),
-      Effect.mapError(originalPlatformError),
+      Effect.mapError((error) => {
+        const version = pipe(
+          isMetadataIOError(error) ? error.cause : error,
+          Match.value,
+          Match.when(
+            Match.instanceOf(PackageVersionError),
+            ({ cause }) => cause,
+          ),
+          Match.orElse(identity),
+        )
+        return ClaimsOperationFailure.make({
+          operation: "update",
+          cause: pipe(
+            version,
+            unwrapEvidenceFailure,
+            unwrapSaveFailure,
+            originalPlatformError,
+          ),
+        })
+      }),
     )
 
-  return { show, check, update }
+  return { ...claimsPageReader, update }
 }

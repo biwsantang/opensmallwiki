@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { link, readFile, rm, writeFile } from "node:fs/promises"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 import { join } from "node:path"
 import test from "node:test"
 import { syncGenerated } from "../../tools/sync-generated.mjs"
 
 async function fixture(t) {
-  const root = await makeTestDirectory("smallwiki-build-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-build-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   return root
 }

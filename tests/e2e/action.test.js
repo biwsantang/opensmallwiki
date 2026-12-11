@@ -14,14 +14,15 @@ import {
 import { join, resolve } from "node:path"
 import { update } from "../support/cli.js"
 import { snapshot } from "../support/snapshot-tree.js"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 
 test("Action runs from a standalone checkout without installed dependencies", async (t) => {
-  const root = await makeTestDirectory("action-standalone-")
+  const root = await makeTestDirectory({ prefix: "action-standalone-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const action = join(root, "action-checkout")
   const workspace = join(root, "workspace")
   const output = join(root, "output")
+  const event = join(root, "event.json")
   await mkdir(action)
   await cp(resolve("dist"), join(action, "dist"), { recursive: true })
   await cp(resolve("package.json"), join(action, "package.json"))
@@ -29,6 +30,7 @@ test("Action runs from a standalone checkout without installed dependencies", as
   await writeFile(join(workspace, "openwiki/a.md"), "# Page\n")
   await writeFile(join(workspace, "source.js"), "source\n")
   await writeFile(output, "")
+  await writeFile(event, "{}")
   await update(workspace, "/openwiki/a.md", {
     claims: [{ statement: "A", evidence: [{ resource: "repo://source.js" }] }],
   })
@@ -36,6 +38,8 @@ test("Action runs from a standalone checkout without installed dependencies", as
     ...process.env,
     GITHUB_WORKSPACE: workspace,
     INPUT_ROOT: ".",
+    INPUT_COMMENT: "false",
+    GITHUB_EVENT_PATH: event,
     GITHUB_OUTPUT: output,
   }
   delete env.NODE_PATH
@@ -53,11 +57,29 @@ test("Action runs from a standalone checkout without installed dependencies", as
   assert.equal(result.stderr, "")
   assert.deepEqual(await snapshot(workspace), before)
 
-  // Updating needs YAML, but the standalone Action checkout does not bundle it.
-  // The original module-loading error should reach the CLI without any writes.
+  await t.test(
+    "malformed event JSON fails startup with comments disabled",
+    async () => {
+      await writeFile(event, '{"broken":')
+      const previousOutput = await readFile(output, "utf8")
+      const invalid = spawnSync(
+        process.execPath,
+        ["--no-global-search-paths", join(action, "dist/action.js")],
+        { env, encoding: "utf8" },
+      )
+      assert.ifError(invalid.error)
+      assert.equal(invalid.status, 1)
+      assert.equal(invalid.stdout, "")
+      assert.match(invalid.stderr, /SyntaxError/u)
+      assert.equal(await readFile(output, "utf8"), previousOutput)
+    },
+  )
+
+  // The CLI ships its YAML parser and can also update from the same checkout.
   const updateResult = spawnSync(
     process.execPath,
     [
+      "--no-global-search-paths",
       join(action, "dist/cli.js"),
       "update",
       "--root",
@@ -66,18 +88,26 @@ test("Action runs from a standalone checkout without installed dependencies", as
       "/openwiki/a.md",
       "--json",
     ],
-    { env, encoding: "utf8", input: "{}" },
+    {
+      env,
+      encoding: "utf8",
+      input: JSON.stringify({
+        claims: [
+          { statement: "B", evidence: [{ resource: "repo://source.js" }] },
+        ],
+      }),
+    },
   )
-  assert.equal(updateResult.status, 1)
-  assert.equal(updateResult.stdout, "")
-  const error = JSON.parse(updateResult.stderr)
-  assert.equal(error.code, "ERR_MODULE_NOT_FOUND")
-  assert.match(error.error, /Cannot find package 'yaml'/u)
-  assert.deepEqual(await snapshot(workspace), before)
+  assert.equal(updateResult.status, 0, updateResult.stderr)
+  assert.equal(updateResult.stderr, "")
+  assert.match(
+    await readFile(join(workspace, "openwiki/.claims/a.json"), "utf8"),
+    /"statement": "B"/u,
+  )
 })
 
 test("read-only Action checks present pages, evidence and orphan sidecars", async (t) => {
-  const root = await makeTestDirectory("claims-action-")
+  const root = await makeTestDirectory({ prefix: "claims-action-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(root, "output")
@@ -134,7 +164,7 @@ test("read-only Action checks present pages, evidence and orphan sidecars", asyn
 })
 
 test("Action reports malformed sidecars alongside other page issues", async (t) => {
-  const root = await makeTestDirectory("claims-action-invalid-")
+  const root = await makeTestDirectory({ prefix: "claims-action-invalid-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(root, "output")
@@ -188,7 +218,7 @@ test(
     skip: process.platform === "win32" && "Named-pipe fixture requires mkfifo",
   },
   async (t) => {
-    const root = await makeTestDirectory("claims-action-special-")
+    const root = await makeTestDirectory({ prefix: "claims-action-special-" })
     t.after(() => rm(root, { recursive: true, force: true }))
     const workspace = join(root, "workspace"),
       output = join(root, "output")
@@ -243,7 +273,7 @@ test(
     skip: process.platform === "win32" && "Named-pipe fixture requires mkfifo",
   },
   async (t) => {
-    const root = await makeTestDirectory("claims-sidecar-pipe-")
+    const root = await makeTestDirectory({ prefix: "claims-sidecar-pipe-" })
     t.after(() => rm(root, { recursive: true, force: true }))
     const workspace = join(root, "workspace"),
       output = join(root, "output")
@@ -299,7 +329,7 @@ test(
 )
 
 test("Action refuses output inside checkout including symlink aliases", async (t) => {
-  const root = await makeTestDirectory("claims-output-")
+  const root = await makeTestDirectory({ prefix: "claims-output-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(workspace, "output")
@@ -337,7 +367,7 @@ test("Action refuses output inside checkout including symlink aliases", async (t
 })
 
 test("Action refuses an outside output hard-linked to a checkout file", async (t) => {
-  const root = await makeTestDirectory("claims-output-hardlink-")
+  const root = await makeTestDirectory({ prefix: "claims-output-hardlink-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     target = join(workspace, "output"),
@@ -360,7 +390,7 @@ test("Action refuses an outside output hard-linked to a checkout file", async (t
 })
 
 test("Action scopes empty results to visible factual pages and rejects an outside root", async (t) => {
-  const root = await makeTestDirectory("claims-scope-")
+  const root = await makeTestDirectory({ prefix: "claims-scope-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(root, "output")

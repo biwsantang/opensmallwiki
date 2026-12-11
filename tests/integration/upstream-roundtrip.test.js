@@ -5,10 +5,10 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse } from "yaml"
 import { check, show, update } from "../support/cli.js"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 
 test("OpenWiki v0.9.0 quickstart page and complete Claims sidecar round trip", async (t) => {
-  const root = await makeTestDirectory("upstream-roundtrip-")
+  const root = await makeTestDirectory({ prefix: "upstream-roundtrip-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const fixture = JSON.parse(
     await readFile(

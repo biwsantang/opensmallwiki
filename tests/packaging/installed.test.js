@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 
 test(
   "offline installed CLI and packaged Action work on a disposable Wiki",
@@ -12,7 +12,7 @@ test(
     timeout: 60_000,
   },
   async (t) => {
-    const root = await makeTestDirectory("claims-installed-")
+    const root = await makeTestDirectory({ prefix: "claims-installed-" })
     t.after(() => rm(root, { recursive: true, force: true }))
     const workspace = join(root, "workspace"),
       install = join(root, "install")
@@ -52,6 +52,7 @@ test(
         "pack",
         "--offline",
         "--ignore-scripts",
+        "--no-foreground-scripts",
         "--json",
         "--pack-destination",
         root,
@@ -63,15 +64,15 @@ test(
     const distribution = JSON.parse(
       await readFile(resolve("dist/manifest.json"), "utf8"),
     )
-    assert.ok(packedFiles.includes("node_modules/yaml/LICENSE"))
-    assert.ok(packedFiles.includes("node_modules/yaml/package.json"))
     assert.deepEqual(
-      packedFiles.filter((path) => !path.startsWith("node_modules/yaml/")),
+      packedFiles,
       [
         "LICENSE",
         "README.md",
         "action.yml",
         "dist/LICENSE.effect",
+        "dist/LICENSE.github",
+        "dist/LICENSE.yaml",
         "dist/manifest.json",
         ...Object.keys(distribution.files).map((name) => `dist/${name}`),
         "docs/architecture.md",
@@ -89,9 +90,8 @@ test(
         "src/claims/claims.ts",
         "src/claims/decisions.ts",
         "src/claims/error.ts",
-        "src/claims/node-save-files.ts",
         "src/claims/operations.ts",
-        "src/effect/node-files.ts",
+        "src/claims/page-reader.ts",
         "src/evidence/evidence.errors.ts",
         "src/evidence/evidence.ts",
         "src/evidence/resolver.ts",
@@ -102,6 +102,7 @@ test(
         "src/shared/platform-error.ts",
         "src/shared/property.ts",
         "src/shared/sha256.ts",
+        "src/shared/staged-file.ts",
         "src/shared/utf8.ts",
         "src/shared/validation.ts",
         "src/types/action.types.ts",

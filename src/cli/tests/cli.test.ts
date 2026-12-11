@@ -1,7 +1,9 @@
 import { assert, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Stream } from "effect"
 import { toEntries } from "effect/Record"
+import { encodeEffect, fromJsonString, Unknown } from "effect/Schema"
 import { vi } from "vitest"
+import { ClaimsError } from "../../claims/error.js"
 import { errorMessage } from "../../shared/platform-error.js"
 import { CliInputLimitError } from "../cli.errors.js"
 import {
@@ -22,8 +24,8 @@ const defaultServices = {
   checkAll: () => Effect.succeed({ status: "ok", issues: [] }),
 } satisfies Omit<CliServices<never>, "stdin" | "update">
 
-async function* commandInput(...chunks: Array<Uint8Array>) {
-  yield* chunks
+function commandInput(...chunks: Array<Uint8Array>) {
+  return Stream.fromIterable(chunks).pipe(Stream.toAsyncIterable)
 }
 
 it.effect(
@@ -41,25 +43,26 @@ it.effect(
         stdin: commandInput(Buffer.from("{}")),
         update: () =>
           Effect.fail(
-            Object.assign(new Error("inspect both files"), {
+            ClaimsError.make({
+              message: "inspect both files",
               code: "uncertain",
             }),
           ),
       }
-      const missingPageExit = yield* cliEffect(
-        ["show", "--json"],
-        "0.1.0",
+      const missingPageExit = yield* cliEffect({
+        argv: ["show", "--json"],
+        version: "0.1.0",
         services,
-        writer,
-      )
+        output: writer,
+      })
       assert.strictEqual(missingPageExit, 1)
       assert.strictEqual(errors[0], '{"error":"Missing --page","code":"error"}')
-      const uncertainExit = yield* cliEffect(
-        ["update", "--page", "/openwiki/a.md", "--json"],
-        "0.1.0",
+      const uncertainExit = yield* cliEffect({
+        argv: ["update", "--page", "/openwiki/a.md", "--json"],
+        version: "0.1.0",
         services,
-        writer,
-      )
+        output: writer,
+      })
       assert.strictEqual(uncertainExit, 3)
       assert.strictEqual(
         errors[1],
@@ -74,11 +77,16 @@ it.effect(
           return "output failed"
         },
       }
-      const outputFailureExit = yield* cliEffect(["list"], "0.1.0", services, {
-        stdout: () => {
-          throw thrown
+      const outputFailureExit = yield* cliEffect({
+        argv: ["list"],
+        version: "0.1.0",
+        services,
+        output: {
+          stdout: () => {
+            throw thrown
+          },
+          stderr: (value) => errors.push(value),
         },
-        stderr: (value) => errors.push(value),
       })
       assert.strictEqual(outputFailureExit, 1)
       assert.strictEqual(errors[2], "Error: output failed")
@@ -94,17 +102,17 @@ it.effect(
         ],
       ] as const) {
         const reported: Array<string> = []
-        const reportedExit = yield* cliEffect(
-          ["list", "--json"],
-          "0.1.0",
+        const reportedExit = yield* cliEffect({
+          argv: ["list", "--json"],
+          version: "0.1.0",
           services,
-          {
+          output: {
             stdout: () => {
               throw cause
             },
             stderr: (value) => reported.push(value),
           },
-        )
+        })
         assert.strictEqual(reportedExit, exit)
         assert.deepStrictEqual(reported, [expected])
       }
@@ -131,11 +139,11 @@ it.effect(
           },
         },
       )
-      const proxyExit = yield* cliEffect(
-        ["list", "--json"],
-        "0.1.0",
+      const proxyExit = yield* cliEffect({
+        argv: ["list", "--json"],
+        version: "0.1.0",
         services,
-        {
+        output: {
           stdout: () => {
             throw proxied
           },
@@ -144,7 +152,7 @@ it.effect(
             stderrWritten = true
           },
         },
-      )
+      })
       assert.strictEqual(proxyExit, 3)
       assert.deepStrictEqual(readsInOrder, [
         "message",
@@ -186,6 +194,7 @@ it.effect("parses the existing command and help forms", () =>
       positional: [],
     })
     assert.ok(update.kind === "command")
+    // oxlint-disable-next-line effecttsgo/prefer-effect-record -- Check the actual own enumerable keys on Options, whose keys are optional.
     assert.deepStrictEqual(Object.keys(update.opts), [
       "--json",
       "--root",
@@ -361,7 +370,7 @@ it.effect(
         "/openwiki/a.md",
       ])
       assert.ok(parsed.kind === "command")
-      const run = yield* executeCommand(parsed, services)
+      const run = yield* executeCommand({ parsed, services })
       expect(update).toHaveBeenCalledExactlyOnceWith(
         "/repo",
         "/openwiki/a.md",
@@ -369,7 +378,7 @@ it.effect(
       )
       assert.strictEqual(run.exitCode, 0)
       assert.strictEqual(
-        formatOutput(run.output, run.summary),
+        formatOutput(run),
         "Updated /openwiki/a.md\nadded: 0\nrevised: 0\nconfirmed: 1 (café)\nretracted: 0",
       )
       const duplicateInput = () => ({
@@ -377,20 +386,21 @@ it.effect(
         stdin: commandInput(Buffer.from('{"claim":1,"claim":2}')),
       })
       const parseFailure = yield* Effect.flip(
-        executeCommand(parsed, duplicateInput()),
+        executeCommand({ parsed, services: duplicateInput() }),
       )
-      assert.ok(parseFailure instanceof Error)
-      assert.strictEqual(parseFailure.message, "Duplicate JSON property")
+      assert.strictEqual(parseFailure._tag, "JsonParseFailure")
+      assert.ok(parseFailure.cause instanceof Error)
+      assert.strictEqual(parseFailure.cause.message, "Duplicate JSON property")
       const parseErrors: Array<string> = []
-      const parseExit = yield* cliEffect(
-        ["update", "--page", "/openwiki/a.md", "--json"],
-        "test",
-        duplicateInput(),
-        {
+      const parseExit = yield* cliEffect({
+        argv: ["update", "--page", "/openwiki/a.md", "--json"],
+        version: "test",
+        services: duplicateInput(),
+        output: {
           stdout: () => undefined,
           stderr: (value) => parseErrors.push(value),
         },
-      )
+      })
       assert.strictEqual(parseExit, 1)
       assert.deepStrictEqual(parseErrors, [
         '{"error":"Duplicate JSON property","code":"error"}',
@@ -398,33 +408,90 @@ it.effect(
       expect(update).toHaveBeenCalledTimes(1)
       const list = yield* parseArguments(["list"])
       assert.ok(list.kind === "command")
-      const listed = yield* executeCommand(list, services)
-      assert.strictEqual(listed.exitCode, 2)
+      const listOutput: Array<string> = []
+      const listed = yield* cliEffect({
+        argv: ["list"],
+        version: "test",
+        services,
+        output: {
+          stdout: (value) => listOutput.push(value),
+          stderr: (value) => assert.fail(value),
+        },
+      })
+      assert.strictEqual(listed, 2)
+      assert.deepStrictEqual(listOutput, [
+        "Materialized pages: 0\nIssue: invalid",
+      ])
       const failure = { source: "injected list service" }
       const actual = yield* Effect.flip(
-        executeCommand(list, {
-          ...services,
-          list: () => Effect.fail(failure),
+        executeCommand({
+          parsed: list,
+          services: {
+            ...services,
+            list: () => Effect.fail(failure),
+          },
         }),
       )
-      assert.strictEqual(actual, failure)
+      assert.strictEqual(actual._tag, "CliCommandFailure")
+      assert.strictEqual(actual.cause, failure)
       const heterogeneous = {
         ...services,
         init: () => Effect.fail({ _tag: "InitFailure" as const }),
         list: () => Effect.fail({ _tag: "ListFailure" as const }),
       }
       const heterogeneousFailure = yield* Effect.flip(
-        executeCommand(list, heterogeneous),
+        executeCommand({ parsed: list, services: heterogeneous }),
       )
-      assert.deepStrictEqual(heterogeneousFailure, { _tag: "ListFailure" })
+      assert.deepStrictEqual(heterogeneousFailure.cause, {
+        _tag: "ListFailure",
+      })
       const errors: Array<string> = []
-      const exit = yield* cliEffect(["list"], "test", heterogeneous, {
-        stdout: () => undefined,
-        stderr: (value) => errors.push(value),
+      const exit = yield* cliEffect({
+        argv: ["list"],
+        version: "test",
+        services: heterogeneous,
+        output: {
+          stdout: () => undefined,
+          stderr: (value) => errors.push(value),
+        },
       })
       assert.strictEqual(exit, 1)
       assert.deepStrictEqual(errors, ["Error: [object Object]"])
     }),
+)
+
+it.effect("checks command result fields in order", () =>
+  Effect.gen(function* () {
+    const reads: Array<string> = []
+    const result = new Proxy(
+      {
+        pages: [],
+        get issues() {
+          reads.push("get:issues")
+          return [{ code: "invalid" }]
+        },
+      },
+      {
+        has(target, key) {
+          reads.push(`has:${String(key)}`)
+          return Reflect.has(target, key)
+        },
+      },
+    )
+    const parsed = yield* parseArguments(["list"])
+    assert.ok(parsed.kind === "command")
+    const run = yield* executeCommand({
+      parsed,
+      services: {
+        ...defaultServices,
+        stdin: commandInput(),
+        list: () => Effect.succeed(result),
+        update: () => assert.fail("unexpected update"),
+      },
+    })
+    assert.strictEqual(run.exitCode, 2)
+    assert.deepStrictEqual(reads, ["has:status", "has:issues", "get:issues"])
+  }),
 )
 
 it.effect("rejects oversized update input before calling update", () =>
@@ -433,12 +500,12 @@ it.effect("rejects oversized update input before calling update", () =>
       Effect.succeed({ result: { page: "" }, summary: {} }),
     )
     const next = vi
-      .fn<() => Promise<IteratorResult<Uint8Array>>>()
+      .fn<() => Promise<IteratorResult<Uint8Array, void>>>()
       .mockResolvedValueOnce({ done: false, value: Buffer.alloc(1024 * 1024) })
       .mockResolvedValueOnce({ done: false, value: Buffer.of(0) })
     const closeInput = vi
-      .fn<() => Promise<IteratorResult<Uint8Array>>>()
-      .mockResolvedValue({ done: true, value: undefined })
+      .fn<() => Promise<IteratorResult<Uint8Array, void>>>()
+      .mockRejectedValue("stdin close failed")
     const services = {
       ...defaultServices,
       stdin: {
@@ -451,52 +518,57 @@ it.effect("rejects oversized update input before calling update", () =>
 
     assert.ok(parsed.kind === "command")
 
-    const error = yield* Effect.flip(executeCommand(parsed, services))
+    const failure = yield* Effect.flip(executeCommand({ parsed, services }))
+    assert.ok(failure._tag === "CliCommandFailure")
+    assert.strictEqual(failure.source, "stdin")
+    const error = failure.cause
     assert.instanceOf(error, CliInputLimitError)
     assert.strictEqual(errorMessage(error), "Input exceeds 1 MiB")
     expect(next).toHaveBeenCalledTimes(2)
     expect(closeInput).toHaveBeenCalledTimes(1)
     expect(update).not.toHaveBeenCalled()
     const reported: Array<string> = []
-    let prototypeReads = 0
-
-    const proxiedError = new Proxy(error, {
-      getPrototypeOf(target) {
-        prototypeReads++
-        return Reflect.getPrototypeOf(target)
+    const exit = yield* cliEffect({
+      argv: ["update", "--page", "/openwiki/a.md"],
+      version: "test",
+      services: {
+        ...services,
+        stdin: commandInput(Buffer.from("{")),
+      },
+      output: {
+        stdout: () => undefined,
+        stderr: (value) => reported.push(value),
       },
     })
-
-    const exit = yield* Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const originalParse = JSON.parse
-        JSON.parse = () => {
-          throw proxiedError
-        }
-        return originalParse
-      }),
-      () =>
-        cliEffect(
-          ["update", "--page", "/openwiki/a.md"],
-          "test",
-          {
-            ...services,
-            stdin: commandInput(Buffer.from("{}")),
-          },
-          {
-            stdout: () => undefined,
-            stderr: (value) => reported.push(value),
-          },
-        ),
-      (parse) =>
-        Effect.sync(() => {
-          JSON.parse = parse
-        }),
-    )
     assert.strictEqual(exit, 1)
-    assert.deepStrictEqual(reported, ["Error: Input exceeds 1 MiB"])
-    assert.strictEqual(prototypeReads, 0)
+    assert.deepStrictEqual(reported, ["Error: Expected a valid JSON string"])
     expect(update).not.toHaveBeenCalled()
+  }),
+)
+
+it.effect("preserves a rejected stdin pull without closing the iterator", () =>
+  Effect.gen(function* () {
+    const cause = { message: "stdin pull failed" }
+    const next = vi
+      .fn<() => Promise<IteratorResult<Uint8Array, void>>>()
+      .mockRejectedValue(cause)
+    const closeInput = vi.fn<() => Promise<IteratorResult<Uint8Array, void>>>()
+    const parsed = yield* parseArguments(["update", "--page", "/openwiki/a.md"])
+    assert.ok(parsed.kind === "command")
+    const execution = executeCommand({
+      parsed,
+      services: {
+        ...defaultServices,
+        stdin: { [Symbol.asyncIterator]: () => ({ next, return: closeInput }) },
+        update: () => assert.fail("unexpected update"),
+      },
+    })
+    const failure = yield* Effect.flip(execution)
+    assert.ok(failure._tag === "CliCommandFailure")
+    assert.strictEqual(failure.source, "stdin")
+    assert.strictEqual(failure.cause, cause)
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(closeInput).not.toHaveBeenCalled()
   }),
 )
 
@@ -623,7 +695,10 @@ it.effect("preserves text, JSON, streams and exits for every command", () =>
       },
     ]
 
+    const encodeFixture = encodeEffect(fromJsonString(Unknown))
+
     for (const entry of cases) {
+      const jsonOutput = yield* encodeFixture(results[entry.key])
       for (const json of [false, true]) {
         const stdout = vi.fn<(value: string) => void>()
         const stderr = vi.fn<(value: string) => void>()
@@ -656,12 +731,12 @@ it.effect("preserves text, JSON, streams and exits for every command", () =>
           stdin: commandInput(Buffer.from("{}")),
         }
 
-        const exit = yield* cliEffect(
-          json ? [...entry.args, "--json"] : entry.args,
-          "0.1.0",
+        const exit = yield* cliEffect({
+          argv: json ? [...entry.args, "--json"] : entry.args,
+          version: "0.1.0",
           services,
-          { stdout, stderr },
-        )
+          output: { stdout, stderr },
+        })
 
         assert.strictEqual(exit, entry.exit)
         for (const [key, command] of toEntries(commands)) {
@@ -669,7 +744,7 @@ it.effect("preserves text, JSON, streams and exits for every command", () =>
         }
         expect(stderr).not.toHaveBeenCalled()
         expect(stdout).toHaveBeenCalledExactlyOnceWith(
-          json ? JSON.stringify(results[entry.key]) : entry.text,
+          json ? jsonOutput : entry.text,
         )
       }
     }

@@ -3,9 +3,9 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 test("fail-on controls findings, not execution errors", async (t) => {
-  const root = await makeTestDirectory("action-policy-")
+  const root = await makeTestDirectory({ prefix: "action-policy-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, "workspace"),
     output = join(root, "output"),

@@ -1,26 +1,49 @@
+import { layerDigest } from "@effect/platform-node/NodeCrypto"
+import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem"
 import { layer as nodePath } from "@effect/platform-node/NodePath"
 import { assert, it } from "@effect/vitest"
-import { Effect, FileSystem, PlatformError } from "effect"
+import { Effect, FileSystem, Layer, PlatformError } from "effect"
+import { layerWebCrypto } from "effect/crypto/SecureRandom"
+import { SchemaError } from "effect/Schema"
 import { TestClock } from "effect/testing"
 import { pathToFileURL } from "node:url"
 import { scopedTestDirectory } from "../../../tests/support/effect-test-directory.js"
-import { nodeFiles } from "../../effect/node-files.js"
 import { EvidenceRepository } from "../../evidence/evidence.js"
 import { isRecord } from "../../shared/validation.js"
 import { WikiPages } from "../../wiki/wiki.js"
 import { checkEffect, evidenceAdapter, showEffect } from "../claims.js"
-import { claimsPageReader, createClaimsOperations } from "../operations.js"
-import { SaveFiles } from "../save.js"
+import { RepositoryResources } from "../metadata.js"
+import { createClaimsOperations } from "../operations.js"
+import { claimsPageReader } from "../page-reader.js"
+import { liveSaveFiles, SaveFiles } from "../save.js"
 
-it("retains the existing Effect service identifiers", () => {
-  assert.equal(SaveFiles.key, "opensmallwiki/SaveFiles")
-  assert.equal(EvidenceRepository.key, "opensmallwiki/EvidenceRepository")
-  assert.equal(WikiPages.key, "opensmallwiki/WikiPages")
+const updatePlatform = [
+  nodeFileSystem,
+  nodePath,
+  layerWebCrypto,
+  layerDigest,
+] as const
+const updateServices = liveSaveFiles.pipe(
+  Layer.provideMerge(Layer.mergeAll(...updatePlatform)),
+)
+
+it("uses path-based Effect service identifiers", () => {
+  assert.equal(SaveFiles.key, "opensmallwiki/claims/save/SaveFiles")
+  assert.equal(
+    EvidenceRepository.key,
+    "opensmallwiki/evidence/evidence/EvidenceRepository",
+  )
+  assert.equal(WikiPages.key, "opensmallwiki/wiki/wiki/WikiPages")
+  assert.equal(
+    RepositoryResources.key,
+    "opensmallwiki/claims/metadata/RepositoryResources",
+  )
 })
 
 it.effect("keeps platform errors typed until the Claims reader boundary", () =>
   Effect.provide(
     Effect.gen(function* () {
+      // oxlint-disable-next-line arch/code-constructor -- The Claims reader returns the original native filesystem cause.
       const cause = new Error("host realpath failure")
 
       const platform = PlatformError.systemError({
@@ -63,10 +86,11 @@ it.effect("keeps platform errors typed until the Claims reader boundary", () =>
         )
 
         assert.strictEqual(internal, platform)
-        assert.strictEqual(external, cause)
+        assert.strictEqual(external._tag, "ClaimsOperationFailure")
+        assert.strictEqual(external.cause, cause)
       }
     }),
-    nodePath,
+    Layer.merge(nodePath, layerDigest),
   ),
 )
 
@@ -83,11 +107,13 @@ it.effect("preserves package loading failures before writing the Wiki", () =>
       yield* fs.writeFileString(page, "# Original\n")
       yield* fs.writeFileString(manifest, "{")
 
-      const invalidUrl = yield* Effect.flip(
+      const invalidUrlFailure = yield* Effect.flip(
         createClaimsOperations(
           new URL("https://example.com/package.json"),
         ).update(root, "/openwiki/a.md", {}),
       )
+      assert.strictEqual(invalidUrlFailure.operation, "update")
+      const invalidUrl = invalidUrlFailure.cause
       assert.ok(invalidUrl instanceof TypeError)
       assert.strictEqual(
         isRecord(invalidUrl) && invalidUrl.code,
@@ -97,11 +123,12 @@ it.effect("preserves package loading failures before writing the Wiki", () =>
       const invalidJson = yield* Effect.flip(
         operations.update(root, "/openwiki/a.md", {}),
       )
-      assert.ok(invalidJson instanceof SyntaxError)
+      assert.ok(invalidJson.cause instanceof SchemaError)
       yield* fs.writeFileString(manifest, "null")
-      const nullJson = yield* Effect.flip(
+      const nullJsonFailure = yield* Effect.flip(
         operations.update(root, "/openwiki/a.md", {}),
       )
+      const nullJson = nullJsonFailure.cause
       assert.ok(nullJson instanceof TypeError)
       assert.match(nullJson.message, /Cannot read properties of null/u)
       const pageContent = yield* fs.readFileString(page)
@@ -109,7 +136,7 @@ it.effect("preserves package loading failures before writing the Wiki", () =>
       const wikiFiles = yield* fs.readDirectory(wiki)
       assert.deepStrictEqual(wikiFiles, ["a.md"])
     }),
-    nodeFiles,
+    updateServices,
   ),
 )
 
@@ -150,6 +177,6 @@ it.effect.each([
         at: "2026-01-01T00:00:00.123Z",
       })
     }),
-    nodeFiles,
+    updateServices,
   ),
 )

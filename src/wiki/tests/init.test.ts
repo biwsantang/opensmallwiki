@@ -1,14 +1,16 @@
+import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem"
 import { layer as nodePath } from "@effect/platform-node/NodePath"
 import { assert, it } from "@effect/vitest"
-import { Effect, FileSystem, Path, PlatformError, String } from "effect"
+import { Effect, FileSystem, Layer, Path, PlatformError, String } from "effect"
+import { layerWebCrypto } from "effect/crypto/SecureRandom"
 import { expect } from "vitest"
 import { scopedTestDirectory } from "../../../tests/support/effect-test-directory.js"
 import { fileInfo } from "../../../tests/support/file-info.js"
-import { nodeFiles } from "../../effect/node-files.js"
-import { initEffect } from "../init.js"
+import { initializeWiki } from "../init.js"
 import { replaceInstruction } from "../node-instructions.js"
 
 const directoryOptions = { prefix: "effect-init-" }
+const initTestPlatform = [nodeFileSystem, nodePath, layerWebCrypto] as const
 
 it.effect("initializes once and preserves authored instructions on rerun", () =>
   Effect.provide(
@@ -16,7 +18,7 @@ it.effect("initializes once and preserves authored instructions on rerun", () =>
       const { root, fs, join } = yield* scopedTestDirectory(directoryOptions)
       const instructions = join(root, "CLAUDE.md")
       yield* fs.writeFileString(instructions, "Existing guidance\n")
-      const first = yield* initEffect(root)
+      const first = yield* initializeWiki({ path: root })
       assert.deepStrictEqual(first.created, [
         "openwiki/index.md",
         "openwiki/INSTRUCTIONS.md",
@@ -27,7 +29,7 @@ it.effect("initializes once and preserves authored instructions on rerun", () =>
       const content = yield* fs.readFileString(instructions)
       assert.ok(String.startsWith(content, "Existing guidance\n"))
       assert.ok(String.includes(content, "@AGENTS.md"))
-      const second = yield* initEffect(root)
+      const second = yield* initializeWiki({ path: root })
       assert.deepStrictEqual(second.updated, [])
       assert.deepStrictEqual(second.created, [])
       assert.deepStrictEqual(second.preserved, [
@@ -39,7 +41,7 @@ it.effect("initializes once and preserves authored instructions on rerun", () =>
       const value = yield* fs.readFileString(instructions)
       assert.strictEqual(value, content)
     }),
-    nodeFiles,
+    [...initTestPlatform],
   ),
 )
 
@@ -79,7 +81,7 @@ it.effect.each([
       const instructions = join(root, "CLAUDE.md")
       yield* fs.writeFileString(instructions, content)
 
-      const failure = yield* Effect.flip(initEffect(root))
+      const failure = yield* Effect.flip(initializeWiki({ path: root }))
       assert.instanceOf(failure, Error)
       assert.strictEqual(failure.message, `CLAUDE.md has ${detail}`)
       const entries = yield* fs.readDirectory(root)
@@ -87,7 +89,7 @@ it.effect.each([
       const unchanged = yield* fs.readFileString(instructions)
       assert.strictEqual(unchanged, content)
     }),
-    nodeFiles,
+    [...initTestPlatform],
   ),
 )
 
@@ -100,22 +102,25 @@ it.effect("preserves both files when the temporary path already exists", () =>
       yield* fs.writeFileString(targetPath, "Existing guidance\n")
       yield* fs.writeFileString(temporaryPath, "Another writer's file\n")
 
-      yield* Effect.promise(() =>
-        expect(
-          replaceInstruction({
-            temporaryPath,
-            targetPath,
-            content: "New guidance\n",
-            mode: 0o600,
-          }),
-        ).rejects.toMatchObject({ code: "EEXIST", path: temporaryPath }),
+      const failure = yield* Effect.flip(
+        replaceInstruction({
+          temporaryPath,
+          targetPath,
+          content: "New guidance\n",
+          mode: 0o600,
+        }),
       )
+      assert.strictEqual(failure.operation, "open")
+      expect(failure.cause).toMatchObject({
+        code: "EEXIST",
+        path: temporaryPath,
+      })
       const temporary = yield* fs.readFileString(temporaryPath)
       const target = yield* fs.readFileString(targetPath)
       assert.strictEqual(temporary, "Another writer's file\n")
       assert.strictEqual(target, "Existing guidance\n")
     }),
-    nodeFiles,
+    Layer.merge(nodeFileSystem, nodePath),
   ),
 )
 
@@ -127,23 +132,65 @@ it.effect("cleans up the staged instruction after a failed rename", () =>
       const temporaryPath = join(root, "instruction.tmp")
       yield* fs.makeDirectory(targetPath)
 
-      yield* Effect.promise(() =>
-        expect(
-          replaceInstruction({
-            temporaryPath,
-            targetPath,
-            content: "New guidance\n",
-            mode: 0o600,
-          }),
-        ).rejects.toMatchObject({ syscall: "rename", path: temporaryPath }),
+      const failure = yield* Effect.flip(
+        replaceInstruction({
+          temporaryPath,
+          targetPath,
+          content: "New guidance\n",
+          mode: 0o600,
+        }),
       )
+      assert.strictEqual(failure.operation, "rename")
+      expect(failure.cause).toMatchObject({
+        syscall: "rename",
+        path: temporaryPath,
+      })
       const entries = yield* fs.readDirectory(root)
       assert.deepStrictEqual(entries, ["AGENTS.md"])
       const target = yield* fs.lstat(targetPath)
       assert.strictEqual(target.type, "Directory")
     }),
-    nodeFiles,
+    Layer.merge(nodeFileSystem, nodePath),
   ),
+)
+
+it.effect(
+  "removes an empty replacement directory without hiding the rename failure",
+  () =>
+    Effect.provide(
+      Effect.gen(function* () {
+        const { root, fs, join } = yield* scopedTestDirectory(directoryOptions)
+        const targetPath = join(root, "AGENTS.md")
+        const temporaryPath = join(root, "instruction.tmp")
+        const renameFailure = PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: "rename",
+        })
+        const rename = Effect.fn("replaceStagedFileWithDirectory")(function* (
+          source: string,
+        ) {
+          yield* fs.remove(source)
+          yield* fs.makeDirectory(source)
+          return yield* renameFailure
+        })
+        const replace = replaceInstruction({
+          temporaryPath,
+          targetPath,
+          content: "New guidance\n",
+          mode: 0o600,
+        })
+        const failure = yield* replace.pipe(
+          Effect.provideService(FileSystem.FileSystem, { ...fs, rename }),
+          Effect.flip,
+        )
+        assert.strictEqual(failure.operation, "rename")
+        assert.strictEqual(failure.cause, renameFailure)
+        const temporaryExists = yield* fs.exists(temporaryPath)
+        assert.isFalse(temporaryExists)
+      }),
+      Layer.merge(nodeFileSystem, nodePath),
+    ),
 )
 
 it.effect("initializes through the provided filesystem", () =>
@@ -183,7 +230,7 @@ it.effect("initializes through the provided filesystem", () =>
         },
       })
 
-      const result = yield* initEffect(root).pipe(
+      const result = yield* initializeWiki({ path: root }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
       )
 
@@ -198,6 +245,6 @@ it.effect("initializes through the provided filesystem", () =>
         join(root, "AGENTS.md"),
       ])
     }),
-    nodePath,
+    Layer.merge(nodePath, layerWebCrypto),
   ),
 )

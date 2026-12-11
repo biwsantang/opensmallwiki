@@ -1,8 +1,8 @@
 import { Effect, Schema } from "effect"
 import { isArray, join, map } from "effect/Array"
-import { isString } from "effect/Predicate"
+import { SecureRandom } from "effect/crypto/SecureRandom"
+import { and, isString } from "effect/Predicate"
 import { keys } from "effect/Record"
-import { randomUUID } from "node:crypto"
 import {
   evidenceIssuesEffect,
   EvidenceRepository,
@@ -11,7 +11,6 @@ import {
 } from "../evidence/evidence.js"
 import { claimText, hasOnlyKeys } from "../shared/validation.js"
 import type { ClaimDecision, StoredClaim } from "../types/claims.types.js"
-import type { EvidenceAdapter } from "../types/evidence.types.js"
 
 const decisionInput = Schema.Struct({
   claims: Schema.Unknown.pipe(Schema.Array, Schema.optional),
@@ -19,40 +18,36 @@ const decisionInput = Schema.Struct({
   retractedClaimIds: Schema.Unknown.pipe(Schema.Array, Schema.optional),
 })
 
-const decisionFields = keys(decisionInput.fields)
+const hasDecisionKeys = hasOnlyKeys({ allowed: keys(decisionInput.fields) })
 const isDecisionInput = Schema.is(decisionInput)
+const hasClaimKeys = hasOnlyKeys({ allowed: ["id", "statement", "evidence"] })
+const hasResourceKey = hasOnlyKeys({ allowed: ["resource"] })
 
-export const validDecisions = (
-  input: unknown,
-): input is typeof decisionInput.Type =>
-  hasOnlyKeys(input, decisionFields) && isDecisionInput(input)
+export const validDecisions = and(hasDecisionKeys, isDecisionInput)
 
-export const validateDecisionsEffect = ({
-  input,
-  adapter,
-}: {
-  input: unknown
-  adapter: EvidenceAdapter
-}) =>
-  Effect.filterOrFail(Effect.succeed(input), validDecisions, () =>
-    adapter.error(
-      "Expected claims, confirmedClaimIds and retractedClaimIds arrays",
+const decodeDecisions = Schema.decodeUnknownEffect(
+  Schema.Unknown.pipe(Schema.refine(validDecisions)),
+)
+
+export const validateDecisionsEffect = Effect.fn("validateClaimDecisions")(
+  decodeDecisions,
+  Effect.catchTag("SchemaError", () =>
+    Effect.flatMap(EvidenceRepository, (adapter) =>
+      Effect.fail(
+        adapter.error(
+          "Expected claims, confirmedClaimIds and retractedClaimIds arrays",
+        ),
+      ),
     ),
-  )
-
-const isClaimDecision = (input: unknown): input is ClaimDecision =>
-  hasOnlyKeys(input, ["id", "statement", "evidence"]) &&
-  (input.id === undefined || claimText(input.id)) &&
-  claimText(input.statement) &&
-  isArray(input.evidence) &&
-  input.evidence.length !== 0
+  ),
+)
 
 const resolveDecisionEvidence = Effect.fnUntraced(function* ({
   root,
   evidence,
 }: {
   root: string
-  evidence: ReadonlyArray<unknown>
+  evidence: ClaimDecision["evidence"]
 }) {
   const adapter = yield* EvidenceRepository
   const seen = new Set<string>()
@@ -64,7 +59,7 @@ const resolveDecisionEvidence = Effect.fnUntraced(function* ({
     Effect.fnUntraced(function* (candidate) {
       const item = yield* Effect.filterOrFail(
         Effect.succeed(candidate),
-        (value) => hasOnlyKeys(value, ["resource"]),
+        hasResourceKey,
         () => adapter.error("Invalid evidence"),
       )
       const resource = yield* Effect.filterOrFail(
@@ -84,6 +79,30 @@ const resolveDecisionEvidence = Effect.fnUntraced(function* ({
   )
 })
 
+const checkResultingClaims = Effect.fn("checkResultingClaims")(function* ({
+  root,
+  claims,
+}: {
+  root: string
+  claims: Array<StoredClaim>
+}) {
+  const adapter = yield* EvidenceRepository
+  yield* Effect.filterOrFail(
+    evidenceIssuesEffect({ root, claims }),
+    (issues) => issues.length === 0,
+    (issues) => {
+      const descriptions = map(
+        issues,
+        (issue) => `${issue.code}: ${issue.claimId} (${issue.resource})`,
+      )
+      return adapter.error(
+        `Cannot update: resulting Claims have evidence issues: ${join(descriptions, "; ")}`,
+      )
+    },
+  )
+  return claims
+})
+
 export const applyDecisionsEffect = Effect.fn("applyClaimDecisions")(
   function* ({
     root,
@@ -92,10 +111,10 @@ export const applyDecisionsEffect = Effect.fn("applyClaimDecisions")(
   }: {
     root: string
     oldClaims: ReadonlyArray<StoredClaim>
-    input: unknown
+    input: typeof decisionInput.Type
   }) {
     const adapter = yield* EvidenceRepository
-    const decisions = yield* validateDecisionsEffect({ input, adapter })
+    const decisions = yield* validateDecisionsEffect(input)
 
     const claims = new Map(
       map(oldClaims, (claim) => [claim.id, claim] as const),
@@ -116,13 +135,21 @@ export const applyDecisionsEffect = Effect.fn("applyClaimDecisions")(
     for (const candidate of decisions.claims ?? []) {
       const decision = yield* Effect.filterOrFail(
         Effect.succeed(candidate),
-        isClaimDecision,
+        (entry): entry is ClaimDecision =>
+          hasClaimKeys(entry) &&
+          (entry.id === undefined || claimText(entry.id)) &&
+          claimText(entry.statement) &&
+          isArray(entry.evidence) &&
+          entry.evidence.length !== 0,
         () => adapter.error("Invalid Claim decision"),
       )
 
       const isAdd = decision.id === undefined
+      const candidateId = isAdd
+        ? yield* Effect.flatMap(SecureRandom, (random) => random.uuidV4())
+        : decision.id
       const id = yield* Effect.filterOrFail(
-        Effect.succeed(isAdd ? randomUUID() : decision.id),
+        Effect.succeed(candidateId),
         (value): value is string =>
           isString(value) && !touched.has(value) && claims.has(value) !== isAdd,
         invalidId,
@@ -180,22 +207,12 @@ export const applyDecisionsEffect = Effect.fn("applyClaimDecisions")(
       summary.retracted.push(id)
     }
 
-    const resultClaims = [...claims.values()]
-    yield* Effect.filterOrFail(
-      evidenceIssuesEffect({ root, claims: resultClaims }),
-      (issues) => issues.length === 0,
-      (issues) => {
-        const descriptions = map(
-          issues,
-          (issue) => `${issue.code}: ${issue.claimId} (${issue.resource})`,
-        )
-        const detail = join(descriptions, "; ")
-        return adapter.error(
-          `Cannot update: resulting Claims have evidence issues: ${detail}`,
-        )
-      },
-    )
-
-    return { claims: resultClaims, summary }
+    return {
+      claims: yield* checkResultingClaims({
+        root,
+        claims: [...claims.values()],
+      }),
+      summary,
+    }
   },
 )

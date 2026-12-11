@@ -1,6 +1,6 @@
 export function parseRepositoryEvidenceResource(resource: string): {
   path: string
-  range?: unknown
+  range?: { startLine: number; endLine: number }
 }
 
 export function formatRepositoryEvidenceResource(resource: { path: string }): string

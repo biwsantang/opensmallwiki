@@ -3,10 +3,10 @@ import { spawnSync } from "node:child_process"
 import { copyFile, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import test from "node:test"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 
 test("Oxlint runs Effect and type-aware rules", async (t) => {
-  const root = await makeTestDirectory("smallwiki-lint-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-lint-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   await copyFile("oxlint.config.mjs", join(root, "oxlint.config.mjs"))
   await copyFile("package.json", join(root, "package.json"))

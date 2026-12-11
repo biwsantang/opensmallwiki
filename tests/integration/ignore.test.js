@@ -5,7 +5,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { OpenWikiIgnore } from "../../src/vendor/openwiki/ignore.js"
 import { update } from "../support/cli.js"
-import { makeTestDirectory } from "../support/temporary-directory.ts"
+import { makeTestDirectory } from "../support/node-test-directory.js"
 
 test("OpenWiki ignore rules use ordered, case-insensitive glob matching", () => {
   const ignore = OpenWikiIgnore.parse(
@@ -20,7 +20,7 @@ test("OpenWiki ignore rules use ordered, case-insensitive glob matching", () => 
 })
 
 test("ignored evidence is rejected and existing evidence becomes unresolved", async (t) => {
-  const root = await makeTestDirectory("smallwiki-ignore-")
+  const root = await makeTestDirectory({ prefix: "smallwiki-ignore-" })
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, "openwiki"))
   await writeFile(join(root, "openwiki/a.md"), "# A\n")

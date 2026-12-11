@@ -1,99 +1,122 @@
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, FileSystem, Layer, Option, Path } from "effect"
+import { SecureRandom } from "effect/crypto/SecureRandom"
+import { constVoid } from "effect/Function"
+import { isPlatformError } from "effect/PlatformError"
+import { originalPlatformError } from "../shared/platform-error.js"
+import { writeStagedFile } from "../shared/staged-file.js"
 import { SaveFailure } from "./claims.errors.js"
-import { nodeSaveFiles } from "./node-save-files.js"
-import type {
-  SaveFileOperations,
-  SaveInput,
-  SaveStage,
-} from "../types/claims.types.js"
-
-export { isSaveFailure } from "./claims.errors.js"
+import { ClaimsError } from "./error.js"
+import type { SaveFileOperations, SaveInput } from "../types/claims.types.js"
 
 export class SaveFiles extends Context.Service<SaveFiles, SaveFileOperations>()(
-  "opensmallwiki/SaveFiles",
+  "opensmallwiki/claims/save/SaveFiles",
 ) {}
 
-export const liveSaveFiles = Layer.succeed(SaveFiles, nodeSaveFiles)
+export const liveSaveFiles = Layer.effect(
+  SaveFiles,
+  Effect.gen(function* () {
+    const { open, lstat, remove, rename } = yield* FileSystem.FileSystem
+    const random = yield* SecureRandom
+    return {
+      open,
+      lstat,
+      rename,
+      remove,
+      uuid: random.uuidV4(),
+    }
+  }),
+)
+
+const uncertainSave = ({
+  input,
+  error,
+}: {
+  input: SaveInput
+  error: Parameters<typeof originalPlatformError>[0]
+}) =>
+  SaveFailure.make({
+    operation: "commit",
+    cause: input.uncertain(originalPlatformError(error)),
+  })
 
 export const saveEffect = Effect.fn("saveClaims")(function* (input: SaveInput) {
   const files = yield* SaveFiles
-  const sidecarTemp = `${input.sidecar}.${files.uuid()}.tmp`
-  const pageTemp = `${input.markdown}.${files.uuid()}.tmp`
-  const prepared: Array<string> = []
+  const paths = yield* Path.Path
+  const sidecarId = yield* files.uuid
+  const sidecarTemp = paths.join(
+    paths.dirname(input.sidecar),
+    `.${paths.basename(input.sidecar)}.${sidecarId}.tmp`,
+  )
+  let ownsSidecarTemp = false
 
-  const stage = Effect.fn("stageClaimsFile")(function* ({
-    path,
-    content,
-    mode,
-  }: SaveStage) {
-    const writeExit = yield* Effect.acquireUseRelease(
-      Effect.tryPromise({
-        try: () => files.open(path, "wx", mode),
-        catch: (cause) => SaveFailure.make({ operation: "stage", cause }),
-      }),
-      (handle) => {
-        prepared.push(path)
-        return Effect.exit(
-          Effect.tryPromise({
-            try: () => handle.writeFile(content),
-            catch: (cause) => SaveFailure.make({ operation: "stage", cause }),
-          }),
+  const cleanupBestEffort = Effect.suspend(() =>
+    ownsSidecarTemp
+      ? Effect.match(
+          files.remove(sidecarTemp, { force: true, recursive: false }),
+          { onFailure: constVoid, onSuccess: constVoid },
         )
-      },
-      (handle) =>
-        Effect.tryPromise({
-          try: () => handle.close(),
-          catch: (cause) => SaveFailure.make({ operation: "stage", cause }),
-        }),
-    )
-    yield* writeExit
-  })
-
-  const renamePrepared = ({
-    path,
-    target,
-  }: {
-    path: string
-    target: "markdown" | "sidecar"
-  }) =>
-    Effect.tryPromise({
-      try: () => files.rename(path, input[target]),
-      catch: (error) =>
-        SaveFailure.make({
-          operation: "commit",
-          cause: input.uncertain(error),
-        }),
-    })
-
-  const replacePage = Effect.gen(function* () {
-    const info = yield* Effect.tryPromise({
-      try: () => files.lstat(input.markdown),
-      catch: (cause) => SaveFailure.make({ operation: "stat", cause }),
-    })
-
-    yield* stage({
-      path: pageTemp,
-      content: input.nextPage,
-      mode: info.mode & 0o777,
-    })
-    yield* renamePrepared({ path: pageTemp, target: "markdown" })
-  })
-
-  const cleanup = Effect.forEach(
-    prepared,
-    (path) =>
-      // SAFETY: Ignore rejected unlink promises, including files already renamed.
-      Effect.promise(() => files.unlink(path).catch(() => undefined)),
-    { concurrency: 1, discard: true },
+      : Effect.void,
   )
 
+  const writePage = Effect.gen(function* () {
+    const info = yield* Effect.mapError(files.lstat(input.markdown), (error) =>
+      SaveFailure.make({
+        operation: "stat",
+        cause: originalPlatformError(error),
+      }),
+    )
+
+    const overwrite = Effect.gen(function* () {
+      const file = yield* files.open(input.markdown, { flag: "r+" })
+      const opened = yield* file.stat
+      const sameFile =
+        info.type === "File" &&
+        opened.type === "File" &&
+        opened.dev === info.dev &&
+        Option.isSome(info.ino) &&
+        Option.getOrUndefined(opened.ino) === info.ino.value
+      yield* Effect.filterOrFail(Effect.succeed(sameFile), Boolean, () =>
+        SaveFailure.make({
+          operation: "stat",
+          cause: ClaimsError.make({
+            message: "Page changed before writing",
+            code: "invalid",
+          }),
+        }),
+      )
+      yield* file.truncate(0)
+      yield* file.writeAll(input.nextPage)
+    })
+    const written = yield* overwrite.pipe(
+      Effect.exit,
+      Effect.scoped,
+      Effect.catchDefect((error) => uncertainSave({ input, error })),
+    )
+    yield* Effect.mapError(written, (error) =>
+      isPlatformError(error) ? uncertainSave({ input, error }) : error,
+    )
+  })
+
   const save = Effect.gen(function* () {
-    yield* stage({ path: sidecarTemp, content: input.sidecarContent })
+    const stage = writeStagedFile({
+      files,
+      path: sidecarTemp,
+      content: input.sidecarContent,
+      onOpen: () => {
+        ownsSidecarTemp = true
+      },
+    })
+    yield* Effect.mapError(stage, ({ cause }) =>
+      SaveFailure.make({ operation: "stage", cause }),
+    )
     yield* Effect.when(
-      replacePage,
+      writePage,
       Effect.sync(() => !input.nextPage.equals(input.currentPage)),
     )
-    yield* renamePrepared({ path: sidecarTemp, target: "sidecar" })
+    yield* Effect.mapError(files.rename(sidecarTemp, input.sidecar), (error) =>
+      uncertainSave({ input, error }),
+    )
+    ownsSidecarTemp = false
   })
-  yield* save.pipe(Effect.ensuring(cleanup), Effect.uninterruptible)
+  yield* save.pipe(Effect.ensuring(cleanupBestEffort), Effect.uninterruptible)
 })

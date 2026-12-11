@@ -5,7 +5,7 @@ import { includes, slice, split, toLowerCase } from "effect/String"
 import { errorMessage, nullIfNotFound } from "../shared/platform-error.js"
 import {
   EvidenceExternalError,
-  isEvidenceExternalError,
+  unwrapEvidenceFailure,
 } from "./evidence.errors.js"
 import type {
   Evidence,
@@ -15,12 +15,11 @@ import type {
 } from "../types/evidence.types.js"
 
 export type { Evidence, EvidenceAdapter } from "../types/evidence.types.js"
-export { isEvidenceExternalError } from "./evidence.errors.js"
 
 export class EvidenceRepository extends Context.Service<
   EvidenceRepository,
   EvidenceAdapter
->()("opensmallwiki/EvidenceRepository") {}
+>()("opensmallwiki/evidence/evidence/EvidenceRepository") {}
 
 const evidencePattern = /^repo-file-v1:sha256:[a-f0-9]{64}$/u
 
@@ -36,33 +35,32 @@ export const safePathEffect = Effect.fn("safePath")(function* ({
   const adapter = yield* EvidenceRepository
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
-
   let path = root
   let missing = false
-  for (const part of parts) {
-    path = paths.join(path, part)
-    if (missing) {
-      continue
-    }
 
-    const stat = fs.lstat(path)
-    const info = yield* Effect.filterOrFail(
+  const inspect = Effect.fnUntraced(function* (candidate: string) {
+    const stat = fs.lstat(candidate)
+    return yield* Effect.filterOrFail(
       allowMissing ? nullIfNotFound(stat) : stat,
       (entry) => entry?.type !== "SymbolicLink",
       () => adapter.error("Symlink path is not supported"),
     )
-    missing = info === null
+  })
+
+  for (const part of parts) {
+    path = paths.join(path, part)
+    missing = missing || (yield* inspect(path)) === null
   }
 
   return path
 })
 
-export const supportedEvidence = ({
+export const supportedEvidence = <Range>({
   item,
   adapter,
 }: {
   item: Evidence
-  adapter: EvidenceAdapter
+  adapter: Pick<EvidenceAdapter<Range>, "parse" | "parseLineVersion">
 }): boolean =>
   Result.getOrElse(
     Result.try(() =>
@@ -85,24 +83,25 @@ export const resolveEvidenceEffect = Effect.fn("resolveEvidence")(function* ({
   const adapter = yield* EvidenceRepository
   const rawPath = split(slice(resource, "repo://".length), "#")[0]
 
-  const decoding = Effect.try({
+  const decoding = Result.try({
     try: () => decodeURIComponent(rawPath),
     catch: () => adapter.error("Invalid evidence path encoding"),
   })
-
-  yield* Effect.filterOrFail(
-    decoding,
-    (path) =>
-      !includes(path, "\\") &&
-      !some(
-        split(path, "/"),
-        (part) =>
-          part.length === 0 ||
-          part === "." ||
-          part === ".." ||
-          toLowerCase(part) === ".git",
-      ),
-    () => adapter.error("Invalid evidence path"),
+  yield* decoding.pipe(
+    Result.filterOrFail(
+      (path) =>
+        !includes(path, "\\") &&
+        !some(
+          split(path, "/"),
+          (part) =>
+            part.length === 0 ||
+            part === "." ||
+            part === ".." ||
+            toLowerCase(part) === ".git",
+        ),
+      () => adapter.error("Invalid evidence path"),
+    ),
+    Effect.fromResult,
   )
 
   const parsed = yield* Effect.try({
@@ -151,9 +150,7 @@ export const evidenceIssuesEffect = Effect.fn("evidenceIssues")(function* ({
           code: "evidence_unresolved",
           claimId: claim.id,
           resource: item.resource,
-          message: errorMessage(
-            isEvidenceExternalError(failure) ? failure.cause : failure,
-          ),
+          message: errorMessage(unwrapEvidenceFailure(failure)),
         }),
       onSuccess: (resolved): Result.Result<EvidenceIssue, void> =>
         resolved.version === item.version

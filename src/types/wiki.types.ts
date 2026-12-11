@@ -1,3 +1,4 @@
+import type { ClaimsOperationFailure } from "../claims/claims.errors.js"
 import type { Effect } from "effect/Effect"
 
 export interface WikiIssue {
@@ -19,11 +20,14 @@ export interface WikiPageReader {
   check(
     root: string,
     page: string,
-  ): Effect<{ issues: Array<WikiIssue> }, unknown>
+  ): Effect<{ issues: Array<WikiIssue> }, ClaimsOperationFailure>
   show(
     root: string,
     page: string,
-  ): Effect<{ sidecar: { claims: Array<unknown> } | null }, unknown>
+  ): Effect<
+    { sidecar: { claims: { length: number } } | null },
+    ClaimsOperationFailure
+  >
 }
 
 export interface WikiIgnore {
