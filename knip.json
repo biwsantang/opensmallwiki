@@ -1,5 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreWorkspaces": ["packages/npm-cli"],
   "workspaces": {
     ".": {
       "entry": ["oxlint.config.mjs", "tools/*.mjs", "tests/**/*.test.js"],

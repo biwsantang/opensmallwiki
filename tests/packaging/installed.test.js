@@ -56,10 +56,10 @@ test(
     };
     const packed = JSON.parse(
       npm([
-        'pack',
-        '--offline',
-        '--ignore-scripts',
-        '--no-foreground-scripts',
+        'run',
+        '--silent',
+        'pack:cli',
+        '--',
         '--json',
         '--pack-destination',
         root,
@@ -74,6 +74,7 @@ test(
     assert.deepEqual(
       packedFiles,
       [
+        'CHANGELOG.md',
         'LICENSE',
         'README.md',
         'action.yml',
@@ -211,6 +212,9 @@ test(
         decisions === undefined ? undefined : JSON.stringify(decisions),
       );
     assert.match(run(cli, ['--help']).stdout, /check/u);
+    const version = run(cli, ['--version']);
+    assert.equal(version.status, 0, version.stderr);
+    assert.equal(version.stdout.trim(), packed[0].version);
     const initialized = run(cli, ['init', '--json']);
     assert.equal(initialized.status, 0, initialized.stderr);
     assert.ok(JSON.parse(initialized.stdout).created.includes('AGENTS.md'));

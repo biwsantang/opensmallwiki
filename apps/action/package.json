@@ -1,6 +1,7 @@
 {
   "name": "@opensmallwiki/action",
   "private": true,
+  "version": "0.0.0",
   "type": "module",
   "dependencies": {
     "@actions/github": "9.1.1",
