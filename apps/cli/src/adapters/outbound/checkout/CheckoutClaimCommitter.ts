@@ -8,7 +8,7 @@ import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
 import { isPlatformError } from 'effect/PlatformError';
-import { SaveFailure, unwrapSaveFailure } from './SaveFailure.js';
+import { SaveFailure, unwrapSaveFailure } from './save.errors.js';
 import { ClaimsError } from '@opensmallwiki/core/claims/error';
 import { originalPlatformError } from '@opensmallwiki/shared-utils/platform-error';
 import { ClaimCommitter, ClaimCommitFailure, ClaimSaveUncertain } from '@opensmallwiki/core/wiki/ports/claim-committer';

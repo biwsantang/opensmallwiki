@@ -49,12 +49,12 @@ packages at runtime.
 
 ## Effect boundaries and lint
 
-`WikiReadService.ts` owns listing, showing, and checking. Its layer captures
+`wiki-read.service.ts` owns listing, showing, and checking. Its layer captures
 the catalog, claim reader, and evidence source from the host layer. Both hosts
 call it through the existing `WikiRead` export. Reads and updates share the
 evidence scan in `EvidenceChecks.ts`.
 
-`ClaimUpdateService.ts` is composed only in the CLI through the existing
+`claim-update.service.ts` is composed only in the CLI through the existing
 `ClaimUpdates` export. Its method accepts a page target
 and decisions. The layer binds the committer, evidence source, metadata
 projector, and lazy package-version lookup. The writer reports
@@ -69,7 +69,7 @@ uses them. The CLI composition root selects the command and its providers
 together, after loading startup config and parsing the arguments. It validates
 the update input stream before acquiring the write layer.
 
-The Action's startup passes runner settings as data. `ActionLayer.ts` supplies
+The Action's startup passes runner settings as data. `action.layer.ts` supplies
 `WikiRead`, PR comment delivery, and runner output; the runner gets those
 capabilities from Effect. Runner output writes directly to the process streams
 so the JSON report and GitHub workflow commands keep their existing format.
@@ -100,6 +100,28 @@ files reject focused tests.
 `effect-tsgo oxlint` runs the Effect-enabled backend without patching installed
 dependencies, including after `npm ci --ignore-scripts`. The separate Effect
 language-service diagnostics can report warnings even when lint passes.
+
+### Architecture lint pilot
+
+`oxlint.architecture.config.mjs` layers explicit workspace and file roles on
+top of the usual lint config. Action startup goes through its layer to reach
+providers. Inbound adapters cannot import outbound implementations, including
+the checkout's private `save.errors.ts`. Core's domain cannot import application
+service files. Workspaces use package exports; the CLI's `evidence.test.ts` is
+the narrow white-box exception.
+
+Build and pack the [fork](https://github.com/biwsantang/oxlint-plugin-arch/pull/1)
+with `bun run build` and `npm pack --ignore-scripts`. In a disposable checkout
+with this repository's dependencies installed, use the pack for the pilot:
+
+```sh
+npm install --no-save --ignore-scripts --omit=peer /path/to/oxlint-plugin-arch-0.13.11.tgz
+npm exec -- effect-tsgo oxlint --type-aware -c oxlint.architecture.config.mjs \
+  apps packages tools tests --deny-warnings
+```
+
+The pilot uses a local package until the fork has a published version to pin.
+The usual `npm run lint` and CI use the existing config.
 
 Workspace code uses Effect subpaths such as `import * as Effect from
 'effect/Effect'`. This keeps `Effect.gen` recognizable to syntax-based rules.

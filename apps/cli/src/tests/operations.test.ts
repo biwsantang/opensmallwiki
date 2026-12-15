@@ -13,7 +13,7 @@ import { WikiRead } from '@opensmallwiki/core/wiki/read';
 import { EvidenceRepository } from '../adapters/outbound/checkout/CheckoutEvidence.js';
 import { isRecord } from '@opensmallwiki/core/validation';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
-import { cliWriteLayer, wikiReadLayer } from '../infrastructure/CliLayer.js';
+import { cliWriteLayer, wikiReadLayer } from '../infrastructure/cli.layer.js';
 import { ClaimReader } from '@opensmallwiki/core/wiki/ports/claim-reader';
 import { updateCommand } from '../adapters/inbound/terminal/ClaimUpdateCommand.js';
 import { SaveFiles } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';

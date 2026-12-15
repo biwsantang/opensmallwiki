@@ -3,4 +3,4 @@ export {
   ClaimUpdateService as ClaimUpdates,
   ClaimVersionFailure,
   makeClaimUpdateServiceLive as makeClaimUpdatesLive,
-} from './wiki/application/ClaimUpdateService.js';
+} from './wiki/application/claim-update.service.js';

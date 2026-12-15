@@ -7,7 +7,7 @@ import { cliEffect, readUpdateDecisions } from '../adapters/inbound/terminal/Cli
 import { updateCommand } from '../adapters/inbound/terminal/ClaimUpdateCommand.js';
 import { initWikiProgram } from '../adapters/outbound/checkout/CheckoutWikiScaffolder.js';
 import { changes } from '../adapters/outbound/git/WorkingTreeChanges.js';
-import { cliGitLayer, cliInitLayer, cliPlatform, cliReadLayer, cliWriteLayer } from './CliLayer.js';
+import { cliGitLayer, cliInitLayer, cliPlatform, cliReadLayer, cliWriteLayer } from './cli.layer.js';
 import { loadCliConfig } from './CliConfig.js';
 import type { CommandOutcome, ParsedCommand } from '../adapters/inbound/terminal/TerminalTypes.js';
 import type { JsonParseFailure } from '@opensmallwiki/shared-utils';

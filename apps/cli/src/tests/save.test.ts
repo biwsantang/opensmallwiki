@@ -9,7 +9,7 @@ import { systemError } from 'effect/PlatformError';
 import * as Ref from 'effect/Ref';
 import { vi } from 'vitest';
 import { isRecord } from '@opensmallwiki/core/validation';
-import { SaveFailure, unwrapSaveFailure } from '../adapters/outbound/checkout/SaveFailure.js';
+import { SaveFailure, unwrapSaveFailure } from '../adapters/outbound/checkout/save.errors.js';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
 import { saveEffect as save, SaveFiles } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
 import type { SaveFileOperations, SaveInput } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
