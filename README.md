@@ -253,9 +253,9 @@ npm run verify -- --dry=json
 
 Install [Lefthook 2.3.2](https://github.com/evilmartians/lefthook/releases/tag/v2.3.2)
 and [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1)
-on `PATH`, then run `npm run hooks:install`. `npm ci` does not install Git hooks.
-If Git is configured to use a custom hooks directory, review that setup before
-installing.
+on `PATH`, then run `npm run hooks:install` from the worktree where you want
+hooks enabled. Installation is opt-in per worktree; `npm ci` does not install
+Git hooks. The installer leaves existing hooks and custom hook paths alone.
 
 - **Pre-commit** checks formatting and strict type-aware lint for staged source
   files and scans the staged diff for secrets with redacted output. It rejects
@@ -263,11 +263,15 @@ installing.
   contents. It never formats or stages files for you.
 - **Pre-push** scans the commits for each outgoing ref (full reachable history
   for a new ref, no scan for a deletion), then checks the current working tree
-  with `npm run verify` and Effect diagnostics. Fetch full history before
-  pushing from a shallow clone.
+  with `npm run verify` and Effect diagnostics. The build can regenerate `dist/`,
+  so run verification before committing source changes and include the generated
+  bundles. A dirty worktree check is not a check of the exact outgoing commit.
+  Fetch full history before pushing from a shallow clone.
 
-CI independently scans pull request and push commit ranges with a
-checksum-verified Gitleaks binary and the built-in rules.
+Run `npm run verify` from the repository root whenever you want the full suite
+without pushing. CI checks the pushed or submitted revision independently,
+including generated bundle drift, tests, workflow lint, and secret scanning.
+There is no commit-message hook.
 
 `npm run effect:diagnostics` runs the Effect language-service diagnostics
 through `@effect/tsgo`. Diagnostics include existing

@@ -13,26 +13,49 @@ require_gitleaks() {
 }
 
 install_hooks() {
-  local version hook wrapper
+  local version git_dir common_dir hooks configured name hook wrapper
   require_gitleaks
   version=$(lefthook version) && [[ "$version" == '› 2.3.2' || "$version" == 2.3.2 ]] ||
     fail 'Install Lefthook 2.3.2 and make it available on PATH.'
-  if git config --get core.hooksPath >/dev/null; then
-    fail 'Review your custom core.hooksPath before installing these hooks.'
+  git_dir=$(git rev-parse --absolute-git-dir)
+  common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+  hooks="$git_dir/opensmallwiki-hooks"
+  configured=$(git config --get core.hooksPath || :)
+  if [[ -n "$configured" && "$configured" != "$hooks" ]]; then
+    fail "Review your custom core.hooksPath before installing: $configured"
   fi
-  hook=$(git rev-parse --git-path hooks/pre-commit)
-  # Normal Lefthook pre-commit automatically hides partially staged edits.
-  wrapper='#!/bin/sh
-exec lefthook run pre-commit --no-stage-fixed "$@"'
-  if [[ -L "$hook" ]] || { [[ -e "$hook" ]] && ! cmp -s "$hook" - <<< "$wrapper"; }; then
-    fail "Existing pre-commit hook at $hook; review it before installing."
+  if [[ -z "$configured" ]]; then
+    for hook in "$common_dir/hooks/"*; do
+      if [[ "$hook" != *.sample && ( -x "$hook" || -L "$hook" ) ]]; then
+        fail "Existing hook at $hook; review it before installing."
+      fi
+    done
+    # With worktreeConfig enabled, a shared core.worktree or core.bare=true
+    # must first be moved to the main worktree's config (git-worktree(1)).
+    if [[ "$(git config --bool --get extensions.worktreeConfig || :)" != true ]] &&
+      { git config --local --get core.worktree >/dev/null ||
+        [[ "$(git config --local --bool --get core.bare || :)" == true ]]; }; then
+      fail 'Review core.worktree and core.bare before enabling worktree configuration.'
+    fi
   fi
   lefthook validate
-  lefthook install pre-push
-  if [[ ! -e "$hook" ]]; then
-    (umask 022; set -o noclobber; printf '%s\n' "$wrapper" > "$hook")
-  fi
-  chmod +x "$hook"
+  [[ ! -L "$hooks" ]] || fail "Hook directory is a symlink: $hooks"
+  mkdir -p "$hooks"
+  for name in pre-commit pre-push; do
+    hook="$hooks/$name"
+    # Invoke Lefthook directly so it never auto-installs or stages fixes.
+    wrapper=$(printf '#!/bin/sh\nexec lefthook run %s --no-auto-install --no-stage-fixed "$@"' "$name")
+    if [[ -L "$hook" ]] || { [[ -e "$hook" ]] && ! cmp -s "$hook" - <<< "$wrapper"; }; then
+      fail "Existing $name hook at $hook; review it before installing."
+    fi
+    if [[ ! -e "$hook" ]]; then
+      (umask 022; set -o noclobber; printf '%s\n' "$wrapper" > "$hook")
+    fi
+    chmod +x "$hook"
+  done
+  git config --local extensions.worktreeConfig true
+  git config --worktree core.hooksPath "$hooks"
+  printf 'Lefthook enabled for %s\n' "$(git rev-parse --show-toplevel)"
 }
 
 staged_quality() {
@@ -43,8 +66,7 @@ staged_quality() {
   git diff --cached --name-only --diff-filter=ACMRT -z -- \
     ':(glob)apps/*/src/**/*.ts' ':(glob)apps/*/src/**/*.js' \
     ':(glob)packages/*/src/**/*.ts' ':(glob)packages/*/src/**/*.js' \
-    ':(glob)tools/*.mjs' ':(glob)tests/**/*.ts' ':(glob)tests/**/*.js' \
-    ':(exclude,glob)packages/core/src/vendor/**' > "$list"
+    ':(glob)tools/*.mjs' ':(glob)tests/**/*.ts' ':(glob)tests/**/*.js' > "$list"
   while IFS= read -r -d '' file; do
     git --literal-pathspecs diff --quiet -- "$file" ||
       fail "Stage or set aside unstaged changes before checking: $file"
