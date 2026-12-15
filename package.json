@@ -3,13 +3,16 @@
   "version": "0.1.0",
   "description": "Model-free per-page Wiki Claims CLI and read-only checker",
   "license": "MIT",
-  "private": true,
   "type": "module",
   "packageManager": "npm@11.20.0",
   "workspaces": ["apps/*", "packages/*"],
   "repository": {
     "type": "git",
     "url": "https://github.com/biwsantang/opensmallwiki.git"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
   },
   "files": [
     "apps/action/src/",
@@ -52,6 +55,7 @@
     "@effect/platform-node": "4.2.1",
     "@effect/tsgo": "0.76.2",
     "@effect/vitest": "4.2.1",
+    "@opensmallwiki/core": "*",
     "@opsydyn/oxlint-effect": "2.0.1",
     "@types/node": "26.6.11",
     "effect": "4.2.1",

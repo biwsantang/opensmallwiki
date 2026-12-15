@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  constants,
+  copyFile,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { makeTestDirectory } from '../support/node-test-directory.js';
@@ -280,6 +287,7 @@ test(
       GITHUB_WORKSPACE: workspace,
       INPUT_ROOT: '.',
       GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: '',
     };
     const checked = run(process.execPath, [action], undefined, actionEnv);
     assert.equal(checked.status, 0, checked.stderr);
@@ -315,5 +323,15 @@ test(
       'status=ok',
       'status=issues',
     ]);
+
+    // Release preparation can retain the exact archive after all checks pass.
+    const artifactDir = process.env.OPENSMALLWIKI_PACK_OUTPUT;
+    if (artifactDir) {
+      await copyFile(
+        join(root, packed[0].filename),
+        join(artifactDir, packed[0].filename),
+        constants.COPYFILE_EXCL,
+      );
+    }
   },
 );
