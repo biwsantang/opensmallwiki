@@ -36,11 +36,11 @@ pack and install a local checkout:
 
 ```sh
 # Run from the OpenSmallWiki checkout.
-npm pack --ignore-scripts
+npm run pack:cli
 npm install --global --ignore-scripts ./opensmallwiki-0.1.0.tgz
 ```
 
-Use the filename printed by `npm pack` if the version differs. Then change to
+Use the filename printed by `npm run pack:cli` if the version differs. Then change to
 the repository that owns the Wiki.
 
 ### 2. Initialize or inspect your Wiki
@@ -290,6 +290,19 @@ workspace and task graph:
 ```sh
 npm run verify -- --dry=json
 ```
+
+### Release versions
+
+The `opensmallwiki` npm package is declared in `packages/npm-cli/`. The root
+is private; its version mirrors the CLI workspace for direct `dist/cli.js`
+usage. The Action ships from the repository root at the same release tag.
+
+For a user-facing change to either surface, run `npm exec -- changeset` and
+select `opensmallwiki`. In the release PR, run `npm run version:packages` to
+apply the pending Changesets, update the changelog, and synchronize the
+checkout and lockfile versions. After the resulting commit passes CI and
+the external Action smoke test, release maintainers use the `vX.Y.Z` tag
+and the tested tarball from `publish.yml`.
 
 ### Local Git hooks
 
