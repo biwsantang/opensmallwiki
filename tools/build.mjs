@@ -24,16 +24,47 @@ const distributionDirectory = join(root, 'dist');
 const distribution = await build({
   ...options,
   entryPoints: {
-    cli: 'apps/cli/src/main.ts',
-    action: 'apps/action/src/main.ts',
+    cli: 'apps/cli/src/index.ts',
+    action: 'apps/action/src/index.ts',
   },
   outdir: distributionDirectory,
 });
+
+const outputs = distribution.metafile.outputs;
+const actionOutput = Object.keys(outputs).find(
+  (path) => outputs[path].entryPoint === 'apps/action/src/index.ts',
+);
+if (actionOutput === undefined) {
+  throw new Error('The Action build did not produce an entry point');
+}
+
+const cliOnlyInput =
+  /^(?:apps\/cli\/|packages\/core\/src\/wiki\/(?:application\/(?:ClaimDecisions|UpdateClaims)|domain\/(?:ports\/ClaimCommitter|model\/(?:PageMetadata|StarterWiki|WikiChange)))\.ts$)|(?:^|\/)node_modules\/(?:yaml\/|@effect\/platform-node(?:-shared)?\/.*ChildProcess)/u;
+const actionOutputs = new Set([actionOutput]);
+for (const path of actionOutputs) {
+  const output = outputs[path];
+  const unwanted = Object.keys(output.inputs).find((input) =>
+    cliOnlyInput.test(input),
+  );
+  if (unwanted !== undefined) {
+    throw new Error(`The Action bundle reaches CLI-only code: ${unwanted}`);
+  }
+  for (const imported of output.imports) {
+    if (!imported.external) {
+      actionOutputs.add(imported.path);
+    }
+  }
+}
 
 // Refuse a new bundled dependency until its license is reviewed and shipped.
 const bundled = new Set();
 for (const output of Object.values(distribution.metafile.outputs)) {
   for (const input of Object.keys(output.inputs)) {
+    if (input.startsWith('vendor/openwiki/')) {
+      throw new Error(
+        `The distribution reaches vendored OpenWiki code: ${input}`,
+      );
+    }
     const parts = input.split('/');
     const modules = parts.lastIndexOf('node_modules');
     if (modules === -1) {

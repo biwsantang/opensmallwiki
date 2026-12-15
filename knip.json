@@ -6,13 +6,16 @@
       "project": ["tools/**/*.mjs", "tests/**/*.{js,ts}"]
     },
     "apps/*": {
-      "entry": ["src/main.ts", "src/**/*.test.ts"],
+      "entry": ["src/index.ts", "src/**/*.test.ts"],
       "project": ["src/**/*.ts"]
     },
     "packages/core": {
       "entry": ["src/**/*.test.ts"],
-      "project": ["src/**/*.{js,ts}"],
-      "ignoreIssues": { "src/vendor/**": ["exports"] }
+      "project": ["src/**/*.{js,ts}"]
+    },
+    "packages/shared-utils": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts"]
     }
   }
 }

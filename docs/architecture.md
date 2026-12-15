@@ -5,22 +5,36 @@ Action. Both compose the same Wiki and Claims operations. Effect is used
 within the implementation; directories describe capabilities rather than
 the framework.
 
-- `apps/cli/src/` and `apps/action/src/` contain the entry points and interface logic.
-- `packages/core/src/wiki/` owns initialization, materialized page discovery and Git changes.
-- `packages/core/src/claims/` owns per-page operations, decisions, sidecars, metadata and
-  coordinated saves.
-- `packages/core/src/evidence/` resolves and checks evidence through the adapted OpenWiki
-  implementation in `packages/core/src/vendor/openwiki/`. Its license and provenance are
-  retained there.
-- `packages/core/src/shared/` contains shared primitives. Focused tests live alongside their
-  implementations; `tests/` contains integration, executable and package tests.
+- `packages/core/src/wiki/domain/model/` owns Wiki rules and data formats, including
+  page IDs, the Claims sidecar codec, and metadata projection rules.
+- `packages/core/src/wiki/domain/ports/` defines the catalog, claim reader, evidence
+  source, and claim committer. `wiki/application/` uses these contracts for Wiki
+  listing and checks, and for checking, showing, and updating Claims.
+- `apps/cli/src/` owns terminal input and output, the checkout readers and writer,
+  YAML parsing and rendering, scaffolding, and working-tree Git operations.
+- `apps/action/src/` owns runner input and reporting, read-only checkout readers,
+  and GitHub PR comment delivery.
+- Each app splits host code into `adapters/inbound/` and `adapters/outbound/`.
+  Its `infrastructure/` contains config, Effect layers, and `main.ts`. The app's
+  `index.ts` starts that runtime.
+- `packages/shared-utils/src/` contains generic helpers for JSON, UTF-8, property
+  access, and platform errors. Both library packages expose APIs through `index.ts`.
+- Core owns `RepositoryEvidenceResource.ts`, `EvidenceVersion.ts`, and
+  `WikiIgnore.ts`. These implement the evidence format, range relocation, and
+  ignore rules in TypeScript; the apps own file reads and physical path checks.
+  Comments link to the relevant upstream code at a pinned commit, and the
+  [OpenWiki MIT notice](licenses/OpenWiki.txt) covers the retained compatibility
+  work and fixtures.
+- `tests/` contains integration, executable, and packaging tests. Unit tests live
+  with the workspace that owns the behavior.
 - `tools/` contains development and distribution tooling.
 
-Both apps import declared `@opensmallwiki/core` subpaths. The architecture
-preset checks the workspace boundaries: core cannot import either app, apps
-cannot import each other, and app imports cannot bypass core's exports.
+Both apps import Wiki operations and contracts through declared Core exports.
+Core has no Node, filesystem, Git, YAML, or GitHub adapter dependencies. Oxlint
+guards direct source imports, and the build checks that the Action's emitted
+entry and reachable shared chunks exclude CLI-only implementations.
 
-The build takes `apps/cli/src/main.ts` and `apps/action/src/main.ts` as its two entry
+The build takes `apps/cli/src/index.ts` and `apps/action/src/index.ts` as its two entry
 points and writes `dist/`, including shared chunks and a hash manifest. The
 distribution is intended to be committed: the Action runs directly from a
 checkout without installing dependencies. The CLI update module statically
@@ -35,17 +49,13 @@ packages at runtime.
 
 ## Effect boundaries and lint
 
-Wiki discovery, Claims reads, initialization and Action file access use
-Effect's `FileSystem` service with the Node filesystem layer. Claims and
-evidence paths, Wiki discovery and initialization, and Action file checks
-also use Effect's `Path` service with Node's host-platform semantics and
-original file URL errors. The Action's entry point provides the Wiki reader
-and Node filesystem layer once, sharing them across the Wiki and Claims
-checks and the runner file operations. Both entry points supply Effect's
-`Digest` service backed by Node, so Claims page versions, projected source IDs,
-and Action comment markers keep their existing SHA-256 format. The vendored
-OpenWiki resolver still uses Node APIs directly. The Wiki initializer plans
-instruction-file replacement and reports its outcome.
+Each app supplies Node implementations of Effect's `FileSystem`, `Path`, and
+`Digest` at startup. The Action composes its checkout catalog, claim reader,
+and evidence source alongside the runner's platform services. The CLI adds Wiki
+read adapters for list and whole-Wiki check, the commit and random providers
+for update, the random provider for init, and the process spawner for changes.
+Digest remains Node-backed, preserving SHA-256 page versions, projected source
+IDs, and Action comment markers.
 
 The CLI parses its project-specific command and flag syntax in one pass. That
 pass preserves the distinction between a bare boolean flag and one followed by
@@ -55,33 +65,25 @@ for required arguments. It uses Effect's error channel for argument failures
 and does not run an Effect CLI command or start a Node services layer just to
 parse arguments.
 
-`oxlint.config.mjs` uses the architecture preset and its Effect recipe for the
-three workspaces. TypeScript adds checks for unsafe `any` propagation,
-narrowing assertions, and unhandled or misplaced promises. Test files reject
-focused tests. Core's package `exports` lists the public subpaths. App imports
-use those package subpaths. Node's export map does not restrict relative paths.
+`oxlint.config.mjs` uses `@effect/tsgo`'s recommended rules and
+`@opsydyn/oxlint-effect`'s concurrency safety group and selected checks for
+errors and promises inside Effects. TypeScript adds checks for unsafe `any`
+propagation, narrowing assertions, and unhandled or misplaced promises. Test
+files reject focused tests.
 `effect-tsgo oxlint` runs the Effect-enabled backend without patching installed
 dependencies, including after `npm ci --ignore-scripts`. The separate Effect
 language-service diagnostics can report warnings even when lint passes.
 
 Workspace code uses Effect subpaths such as `import * as Effect from
-'effect/Effect'`. This keeps `Effect.gen` recognizable to syntax-based rules;
-`tests/packaging/lint.test.js` checks that generator bodies still receive those
-diagnostics and that workspace imports respect the package boundaries.
+'effect/Effect'`. This keeps `Effect.gen` recognizable to syntax-based rules.
+`tests/packaging/lint.test.js` checks Effect diagnostics, TypeScript safety
+rules, focused tests, and Node's resolution of Core package subpaths.
 
 `npm run format` uses Oxfmt for TypeScript, JavaScript, and build scripts.
-TypeScript uses a 140-column print width; JavaScript keeps 80. The lint config
-defers to Oxfmt on the TypeScript wrapping and indentation rules that conflict
-with its output. Run `npm run format:check` to verify formatting without writes.
+TypeScript uses a 140-column print width; JavaScript keeps 80. Run
+`npm run format:check` to verify formatting without writes.
 
-The presets also disagree on type imports: `arch/types-namespace-import`
-requests a namespace for four types from one module, while
-`import/no-namespace` rejects that namespace. The project follows the import
-preset's named-import policy and disables `arch/types-namespace-import` across
-the project; namespace imports remain subject to `import/no-namespace`.
-
-Some Cloudflare diagnostics concern deliberate untrusted-data boundaries.
-For example, JSON values and host errors begin as `unknown`, and the record
+JSON values and host errors begin as `unknown`, and the record
 guard checks an object's shape without reading every property: inspecting
 unexpected getters can change validation or failure behavior. Replacing those
 types with assertions merely to satisfy lint would not validate the input.
@@ -96,7 +98,8 @@ The lower-level Wiki operations keep their existing typed errors. CLI and
 Action reporting still use the underlying failures, including the CLI's
 distinct exit status for an uncertain save.
 
-`apps/action/src/report.ts` uses the bundled `@actions/github` client for PR comments.
+`apps/action/src/adapters/outbound/github/PullRequestComments.ts` uses the bundled
+`@actions/github` client for PR comments.
 The toolkit reads the runner's event file at startup. Malformed event JSON
 fails startup even when PR comments are disabled. Effect Schema validates the
 login and each comment page before any write. Invalid responses fail comment delivery without
@@ -113,17 +116,15 @@ and does not allocate an intermediate array of warnings.
 The save, package-version, and evidence error schemas retain their original
 causes as opaque values. The unwrappers check class identity: `Schema.is` also
 accepts Effect's same-name class marker for hot reloading, which is broader
-than the existing identity check. The schema and Cloudflare lint diagnostics
-for these identity checks remain visible.
+than the existing identity check.
 JSON text is read and written using Effect Schema. Malformed JSON and
 unencodable values produce schema diagnostics. For inputs that require unique
 keys, syntax validation runs before duplicate-key detection.
 
-The architecture preset enables an upstream unstable-API rule for uses such as
-Effect's filesystem and test integrations. The TypeScript override in
-`oxlint.config.mjs` turns that rule off for Oxlint; `npm run effect:diagnostics`
-still reports those uses as warnings. They signal an upgrade-compatibility
-risk, not necessarily a defect in the operation being checked.
+The Effect TypeScript-Go preset includes an unstable-API rule for uses such
+as Effect's filesystem and test integrations. `oxlint.config.mjs` leaves
+that rule off for lint; `npm run effect:diagnostics` still reports those uses
+as warnings about upgrade compatibility.
 
 The Git changes reader uses Effect's scoped `ChildProcess` service. It runs
 read-only Git commands in report order with optional locking and terminal
@@ -135,11 +136,6 @@ validator rejects ASCII control characters in revision inputs without
 rejecting non-ASCII characters in Git ref names.
 
 ## Write boundary
-
-The CLI and Action entrypoints provide Effect's Node filesystem and path
-layers directly. Wiki page reads depend on the platform-neutral services.
-The Action runtime does not include the CLI's Claims save or Git process
-services.
 
 Only one writer should update a Wiki at a time. A Claims update validates
 decisions and evidence before staging the sidecar. Like upstream OpenWiki,
@@ -166,5 +162,9 @@ updates and removals in order. If a write or removal fails, later operations
 do not run and the manifest is not replaced. Oxlint still reports those
 sequential awaits.
 
-The Action checks materialized files only. Neither the Action nor the CLI is a
-sandbox or a guarantee of complete Wiki freshness or factual correctness.
+The Action checks materialized files only, including any applicable generated
+or modified files present in the runner's checkout. A future commit-pinned
+GitHub reader could implement the same Wiki ports, but would see the commit's
+files rather than the checkout. The current GitHub token input is for PR
+comments. Neither the Action nor the CLI is a sandbox or a guarantee of
+complete Wiki freshness or factual correctness.

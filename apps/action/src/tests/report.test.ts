@@ -7,7 +7,8 @@ import * as PlatformError from 'effect/PlatformError';
 import { endsWith, matchAll, repeat } from 'effect/String';
 import { expect, test, vi } from 'vitest';
 import { requestUrl } from '../../../../tests/support/request-url.js';
-import { commentEffect, counts, marker, render } from '../report.js';
+import { counts, marker, render } from '../adapters/inbound/runner/ActionReport.js';
+import { commentEffect } from '../adapters/outbound/github/PullRequestComments.js';
 
 const commentMarker = { markerText: '<!-- opensmallwiki:cdb4ee2aea69cc6a83331bbe -->' };
 
@@ -379,7 +380,6 @@ it.effect('retains comment transport and JSON errors in a typed failure', () =>
       ...commentMarker,
     };
 
-    // oxlint-disable-next-line arch/code-constructor -- Check identity of an untagged transport Error.
     const cause = new Error('network unavailable');
 
     const network = yield* Effect.flip(
@@ -403,7 +403,6 @@ it.effect('retains comment transport and JSON errors in a typed failure', () =>
     assert.strictEqual(rejected.message, 'offline');
     assert.strictEqual(rejected.cause, 'offline');
 
-    // oxlint-disable-next-line arch/code-constructor -- Model the native cause nested in a platform error.
     const hostError = new Error('host error');
 
     const platformError = PlatformError.systemError({

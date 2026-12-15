@@ -108,12 +108,6 @@ test('Oxlint runs Effect and type-aware rules', async (t) => {
     ),
     'Expected the Effect.gen control to report try/catch',
   );
-  assert.ok(
-    !namespaceFormDiagnostics.some(
-      (diagnostic) => diagnostic.code === 'arch(boundaries-deny)',
-    ),
-    'Allow Effect namespace subpath imports so syntax-based diagnostics still run',
-  );
   await writeFile(
     file,
     'import { gen, succeed } from "effect/Effect"\nexport const program = gen(function* () { try { yield* succeed(1) } catch { return 0 } })\n',
@@ -126,47 +120,20 @@ test('Oxlint runs Effect and type-aware rules', async (t) => {
   t.diagnostic(
     `Named Effect imports ${namedTryCatchReported ? 'are' : 'are not'} covered by the try/catch rule`,
   );
-  await writeFile(file, 'import "zod"\nimport "effect"\n');
-  const otherBoundary = lint();
-  assert.equal(otherBoundary.status, 1, otherBoundary.stderr);
-  assert.ok(
-    otherBoundary.diagnostics.filter(
-      (diagnostic) => diagnostic.code === 'arch(boundaries-deny)',
-    ).length === 2,
-    'Reject the Effect root and other forbidden imports',
-  );
-
-  // Arch groups larger domain type imports into a type-only namespace.
-  await mkdir(join(root, core, 'evidence'));
-  await mkdir(join(root, core, 'types'));
-  await writeFile(
-    join(root, core, 'types', 'evidence.types.ts'),
-    'export type A = string\nexport type B = string\nexport type C = string\nexport type D = string\n',
-  );
-  await writeFile(
-    join(root, core, 'evidence', 'evidence.ts'),
-    'import type { A, B, C, D } from "../types/evidence.types.js"\nimport * as Effect from "effect/Effect"\nexport const value: [A, B, C, D] = ["a", "b", "c", "d"]\nvoid Effect\n',
-  );
-  const namespaceRules = lint(`${core}/evidence/evidence.ts`);
-  assert.equal(namespaceRules.status, 1, namespaceRules.stderr);
-  assert.ok(
-    namespaceRules.diagnostics.some(
-      (diagnostic) => diagnostic.code === 'arch(types-namespace-import)',
-    ),
-  );
-
-  await writeFile(
-    file,
-    'function boundary(): unknown { return "value" }\nvoid boundary()\n',
-  );
-  const unknownReturn = lint();
-  assert.equal(unknownReturn.status, 1, unknownReturn.stderr);
-  assert.ok(
-    unknownReturn.diagnostics.some(
-      (diagnostic) =>
-        diagnostic.code === 'dillon-anti-slop(no-unknown-returns)',
-    ),
-  );
+  for (const options of ['', ', { concurrency: 2 }']) {
+    await writeFile(
+      file,
+      `import * as Effect from "effect/Effect"\nexport const program = Effect.all([1, 2].map((n) => Effect.succeed(n))${options})\n`,
+    );
+    const result = lint();
+    assert.equal(
+      result.diagnostics.some(
+        ({ code }) => code === 'linteffect(no-unbounded-effect-all)',
+      ),
+      options === '',
+      result.stdout,
+    );
+  }
 
   // Resolve the value's type through another module so the probe checks the
   // type-aware backend, rather than just the syntax of the linted file.
@@ -235,19 +202,44 @@ test('Oxlint runs Effect and type-aware rules', async (t) => {
       result.stdout,
     );
   }
+
+  const actionProbe = 'apps/action/src/probe.ts';
+  await Promise.all([
+    writeFile(
+      file,
+      'export type { FileSystem } from "effect/FileSystem"\nexport { readFile } from "node:fs/promises"\nexport { main } from "../../../apps/cli/src/infrastructure/main.js"\n',
+    ),
+    writeFile(
+      join(root, actionProbe),
+      'export { ClaimCommitter } from "@opensmallwiki/core/wiki/ports/claim-committer"\nexport { main } from "../../cli/src/infrastructure/main.js"\n',
+    ),
+  ]);
+  for (const [target, expected] of [
+    [probe, 3],
+    [actionProbe, 2],
+  ]) {
+    const result = lint(target);
+    assert.equal(
+      result.diagnostics.filter(({ code }) =>
+        code.endsWith('(no-restricted-imports)'),
+      ).length,
+      expected,
+      result.stdout,
+    );
+  }
 });
 
 test('core resolves only declared package exports', () => {
   assert.match(
-    import.meta.resolve('@opensmallwiki/core/json'),
-    /\/src\/shared\/json\.ts$/u,
+    import.meta.resolve('@opensmallwiki/core'),
+    /\/packages\/core\/src\/index\.ts$/u,
   );
   assert.match(
     import.meta.resolve('@opensmallwiki/core/wiki'),
-    /\/src\/wiki\/operations\.ts$/u,
+    /\/src\/wiki\/read\.ts$/u,
   );
   for (const source of [
-    '@opensmallwiki/core',
+    '@opensmallwiki/core/json',
     '@opensmallwiki/core/src/shared/json',
     '@opensmallwiki/core/claims/save/deep',
   ]) {

@@ -1,13 +1,13 @@
 import { assert, expect, it } from '@effect/vitest';
 import { ClaimsError } from '@opensmallwiki/core/claims/error';
-import { errorMessage } from '@opensmallwiki/core/platform-error';
+import { errorMessage } from '@opensmallwiki/shared-utils/platform-error';
 import * as Effect from 'effect/Effect';
 import { toEntries } from 'effect/Record';
 import { encodeEffect, fromJsonString, Unknown } from 'effect/Schema';
 import { vi } from 'vitest';
-import { CliInputLimitError } from '../cli.errors.js';
-import { cliEffect, executeCommand, formatOutput, parseArguments } from '../cli.js';
-import type { CliServices } from '../cli.js';
+import { CliInputLimitError } from '../adapters/inbound/terminal/TerminalErrors.js';
+import { cliEffect, executeCommand, formatOutput, parseArguments } from '../adapters/inbound/terminal/Cli.js';
+import type { CliServices } from '../adapters/inbound/terminal/Cli.js';
 
 const defaultServices = {
   cwd: '.',
@@ -199,7 +199,6 @@ it.effect('parses the existing command and help forms', () =>
       positional: [],
     });
     assert.ok(update.kind === 'command');
-    // oxlint-disable-next-line effecttsgo/prefer-effect-record -- Check the actual own enumerable keys on Options, whose keys are optional.
     assert.deepStrictEqual(Object.keys(update.opts), ['--json', '--root', '--page']);
     const check = yield* parseArguments(['check', '--all']);
     assert.deepStrictEqual(check, {

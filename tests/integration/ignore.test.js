@@ -3,21 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { OpenWikiIgnore } from '../../packages/core/src/vendor/openwiki/ignore.js';
 import { update } from '../support/cli.js';
 import { makeTestDirectory } from '../support/node-test-directory.js';
-
-test('OpenWiki ignore rules use ordered, case-insensitive glob matching', () => {
-  const ignore = OpenWikiIgnore.parse(
-    '# comment\n/secrets/**\n!secrets/public.txt\n*.log\nbuild/\n',
-  );
-  assert.equal(ignore.ignores('Secrets/token.txt'), true);
-  assert.equal(ignore.ignores('secrets/public.txt'), false);
-  assert.equal(ignore.ignores('sub/a.LOG'), true);
-  assert.equal(ignore.ignores('build'), false);
-  assert.equal(ignore.ignores('build', true), true);
-  assert.equal(ignore.ignores('build/a'), true);
-});
 
 test('ignored evidence is rejected and existing evidence becomes unresolved', async (t) => {
   const root = await makeTestDirectory({ prefix: 'smallwiki-ignore-' });

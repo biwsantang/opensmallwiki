@@ -120,15 +120,16 @@ UTF-8 JSON.
 
 The sidecar is stored under `openwiki/.claims/`, with a hash of the current
 Markdown bytes and hashes for explicitly added, revised or confirmed evidence.
-Repository evidence uses the OpenWiki v0.9.0 resolver: UTF-8-decoded text is
-hashed, and line-range versions contain relocation metadata. An unchanged range
+OpenSmallWiki implements the OpenWiki v0.9.0 repository evidence format:
+UTF-8-decoded text is hashed, and line-range versions contain relocation metadata. An unchanged range
 can move without being reported changed; confirmation records its new location.
 Changed ranges are reported, and ambiguous or missing ranges are unresolved.
 Earlier OpenSmallWiki releases hashed raw file bytes: existing evidence for files
 with invalid UTF-8 may report changed after this upgrade. Review and confirm it
 to refresh its version. Different invalid byte sequences can decode to the same
 replacement character and therefore have the same evidence hash.
-The adapted upstream resolver and its MIT notice are in `packages/core/src/vendor/openwiki/`.
+The implementation links to pinned upstream source at the compatibility rules.
+The upstream MIT notice is in [OpenWiki.txt](docs/licenses/OpenWiki.txt).
 Evidence resolution applies `.openwikiignore` rules and stricter local path
 checks; this is not a full OpenWiki lifecycle replacement. The ignore matcher
 does not restrict OpenCode's other tools.
@@ -231,9 +232,9 @@ to verify that plain `tsc` and `oxlint` also report an Effect diagnostic:
 OPENCODE_TEST_EFFECT_PATCH=1 node --test tests/packaging/lint.test.js
 ```
 
-Run `npm run check` for type-aware Oxlint with the Arch preset and its Effect
-recipe, plus Oxfmt checks. `npm run format` formats TypeScript, JavaScript, and
-build scripts with Oxfmt. Use
+Run `npm run check` for type-aware Oxlint with `@effect/tsgo` and
+`@opsydyn/oxlint-effect`, plus Oxfmt checks. `npm run format` formats TypeScript,
+JavaScript, and build scripts with Oxfmt. Use
 `npm run knip` for unused files, exports and
 dependencies, and `npm run typecheck` for strict TypeScript. The TypeScript
 project includes workspace source and `tests/support/**/*.ts`; the lint command
@@ -297,8 +298,8 @@ run formatting, typechecking, and the relevant tests afterward. See
 `node tools/oxlint-remediation.mjs --help` for the candidate manifest format.
 
 `npm run format`
-formats authored JavaScript and TypeScript; vendored OpenWiki code, generated
-bundles and upstream fixtures are excluded. `npm run build` regenerates the
+formats authored JavaScript and TypeScript; generated bundles and upstream
+fixtures are excluded. `npm run build` regenerates the
 CLI and Action from the TypeScript entry points. The generated entry points share
 runtime chunks; `dist/manifest.json` records their content hashes. A
 build refuses to overwrite a modified or unrecognized generated file and removes
@@ -311,8 +312,8 @@ generated files. CI also checks workflow files with
 actionlint. The Effect lint rules and their limitations are described
 in [Architecture](docs/architecture.md#effect-boundaries-and-lint).
 
-TypeScript entry points compose the shared operations and the pinned OpenWiki
-resolver. YAML-backed metadata is statically imported by the CLI's update
+TypeScript entry points compose the shared Wiki operations with their own
+checkout readers. YAML-backed metadata is statically imported by the CLI's update
 module. The read-only Action uses a separate Claims reader, so its bundle can
 run directly from a checkout without installing dependencies.
 

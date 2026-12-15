@@ -151,6 +151,40 @@ test('read-only Action checks present pages, evidence and orphan sidecars', asyn
   assert.equal(result.status, 1);
   assert.equal(JSON.parse(result.stdout).issues[0].code, 'evidence_changed');
   assert.deepEqual(await snapshot(workspace), before);
+  await writeFile(
+    join(workspace, 'code.js'),
+    '\ufefflead\r\nselected\r\ntail\r\n',
+  );
+  const rangePage = '/openwiki/range.md';
+  await writeFile(join(workspace, rangePage.slice(1)), '# Range\n');
+  const saved = JSON.parse(
+    await readFile(join(workspace, 'openwiki/.claims/a.json'), 'utf8'),
+  );
+  await update(workspace, '/openwiki/a.md', {
+    confirmedClaimIds: [saved.claims[0].id],
+  });
+  await update(workspace, rangePage, {
+    claims: [
+      {
+        statement: 'Selected text',
+        evidence: [{ resource: 'repo://code.js#L2' }],
+      },
+    ],
+  });
+  result = run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+
+  await writeFile(
+    join(workspace, 'code.js'),
+    '\ufeffintro\r\nlead\r\nselected\r\ntail\r\n',
+  );
+  before = await snapshot(workspace);
+  result = run();
+  assert.deepEqual(
+    JSON.parse(result.stdout).issues.map(({ page, code }) => ({ page, code })),
+    [{ page: '/openwiki/a.md', code: 'evidence_changed' }],
+  );
+  assert.deepEqual(await snapshot(workspace), before);
   await writeFile(join(workspace, 'openwiki/.claims/orphan.json'), '{}');
   before = await snapshot(workspace);
   result = run();

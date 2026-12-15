@@ -12,10 +12,15 @@ import { vi } from 'vitest';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
 import { fileInfo } from '../../../../tests/support/file-info.js';
 import { requestUrl } from '../../../../tests/support/request-url.js';
-import { actionEffect } from '../action.js';
-import type { ActionDependencies, ActionReport } from '../types/action.types.js';
+import { actionEffect as runAction } from '../adapters/inbound/runner/Action.js';
+import { commentEffect } from '../adapters/outbound/github/PullRequestComments.js';
+import { loadActionConfig } from '../infrastructure/ActionConfig.js';
+import type { ActionDependencies, ActionReport } from '../adapters/ActionTypes.js';
 
 const actionTestPlatform = [nodeFileSystem, nodePath, layerDigest] as const;
+
+const actionEffect = <E, R>({ env, deps }: { env: NodeJS.ProcessEnv; deps: Omit<ActionDependencies<E, R>, 'postComment'> }) =>
+  runAction({ env, config: loadActionConfig(env), deps: { ...deps, postComment: commentEffect } });
 
 const checkOk = Effect.sync<ActionReport>(() => ({
   status: 'ok',
@@ -286,7 +291,6 @@ it.effect.each([
               module: 'FileSystem',
               method: 'writeFileString',
               pathOrDescriptor: path,
-              // oxlint-disable-next-line arch/code-constructor -- Runner write failures format the original host Error.
               cause: new Error('append denied'),
             }),
           ),
@@ -470,7 +474,6 @@ it.effect('treats empty Action inputs as their defaults', () =>
 it.effect('preserves external check failures in Action output', () =>
   Effect.gen(function* () {
     let reads = 0;
-    // oxlint-disable-next-line arch/code-constructor -- Read the message accessor on a native check failure.
     const failure = new Error();
     Object.defineProperty(failure, 'message', {
       get() {
@@ -497,7 +500,6 @@ it.effect('preserves external check failures in Action output', () =>
       module: 'FileSystem',
       method: 'readFile',
       pathOrDescriptor: '/wiki',
-      // oxlint-disable-next-line arch/code-constructor -- Unwrap the native cause in the platform failure.
       cause: new Error('host failure'),
     });
 

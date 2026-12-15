@@ -1,28 +1,69 @@
+import { builtinModules } from 'node:module';
+import { recommended as effectTsgo } from '@effect/tsgo/oxlint-presets';
+import { concurrencySafety, effectComposition } from '@opsydyn/oxlint-effect';
 import { defineConfig } from 'oxlint';
-import { preset, recipes } from 'oxlint-plugin-arch/preset';
-
-const configuration = preset({
-  root: import.meta.dirname,
-  folders: {
-    'apps/cli': recipes.effect,
-    'apps/action': recipes.effect,
-    'packages/core': recipes.effect,
-  },
-});
 
 export default defineConfig({
-  ...configuration,
+  options: effectTsgo.options,
+  plugins: [...effectTsgo.plugins, 'typescript', 'vitest'],
+  jsPlugins: [...effectComposition.jsPlugins],
+  categories: { correctness: 'error' },
   ignorePatterns: [
-    ...configuration.ignorePatterns,
-    'packages/core/src/vendor/**',
     'tests/fixtures/**',
     'dist/**',
   ],
+  rules: {
+    // Effect's Vitest integrations wrap the standard test and assertion APIs.
+    'vitest/expect-expect': 'off',
+    'vitest/no-standalone-expect': 'off',
+  },
   overrides: [
-    ...configuration.overrides,
+    {
+      files: ['packages/core/src/**/*.ts'],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            paths: builtinModules,
+            patterns: [
+              {
+                regex: '(^|/)(apps|vendor)/|^(node:|@effect/platform|@actions/|@octokit/|yaml(?:/|$)|effect/(FileSystem|Path|PlatformError|unstable)(?:/|$))',
+                message: 'Keep storage and runtime adapters outside Wiki Core.',
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ['apps/action/src/**/*.ts'],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            patterns: [
+              {
+                regex: '(^|/)(apps/cli|cli/src)/|^@opensmallwiki/cli(?:/|$)|^(@opensmallwiki/core/wiki/ports/claim-committer|@effect/platform-node/NodeChildProcessSpawner|yaml)(?:/|$)',
+                message: 'Keep CLI providers out of the read-only Action.',
+              },
+            ],
+          },
+        ],
+      },
+    },
     {
       files: ['**/*.{ts,tsx,mts,cts}'],
       rules: {
+        ...effectTsgo.rules,
+        ...concurrencySafety.rules,
+        'linteffect/no-async-effect-combinator-callback':
+          effectComposition.rules['linteffect/no-async-effect-combinator-callback'],
+        'linteffect/no-promise-api-in-effect-logic':
+          effectComposition.rules['linteffect/no-promise-api-in-effect-logic'],
+        'linteffect/no-throw-in-effect-logic':
+          effectComposition.rules['linteffect/no-throw-in-effect-logic'],
+        'linteffect/no-try-catch-in-effect-logic':
+          effectComposition.rules['linteffect/no-try-catch-in-effect-logic'],
         'typescript/no-floating-promises': 'error',
         'typescript/no-misused-promises': 'error',
         'typescript/no-unsafe-argument': 'error',
@@ -37,26 +78,6 @@ export default defineConfig({
     {
       files: ['**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}'],
       rules: { 'vitest/no-focused-tests': 'error' },
-    },
-    {
-      files: ['{apps/cli,apps/action,packages/core}/**/*.{ts,tsx,mts,cts}'],
-      rules: {
-        // Oxfmt owns wrapping and indentation for TypeScript.
-        'arch/layout-arrow-body': 'off',
-        'arch/layout-call-arguments': 'off',
-        'arch/layout-object': 'off',
-        'arch/layout-ternary': 'off',
-        'arch/layout-type-arguments': 'off',
-        'eslint-js/indent': 'off',
-        'arch/layout-call-depth': ['error', { max: 3, callbacks: true }],
-      },
-    },
-    {
-      files: ['{apps/cli,apps/action,packages/core}/**/*'],
-      rules: {
-        'arch/copy-dashes': 'off',
-        'arch/copy-hardcoded': 'off',
-      },
     },
   ],
 });

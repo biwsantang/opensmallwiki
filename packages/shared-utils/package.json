@@ -1,0 +1,15 @@
+{
+  "name": "@opensmallwiki/shared-utils",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./json": "./src/Json.ts",
+    "./platform-error": "./src/PlatformError.ts",
+    "./property": "./src/Property.ts",
+    "./utf8": "./src/Utf8.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1"
+  }
+}
