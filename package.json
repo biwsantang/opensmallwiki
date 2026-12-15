@@ -56,7 +56,7 @@
     "@effect/tsgo": "0.76.2",
     "@effect/vitest": "4.2.1",
     "@opensmallwiki/core": "*",
-    "@opsydyn/oxlint-effect": "2.0.1",
+    "@opsydyn/oxlint-effect": "2.7.0",
     "@types/node": "26.6.11",
     "effect": "4.2.1",
     "esbuild": "0.28.2",
