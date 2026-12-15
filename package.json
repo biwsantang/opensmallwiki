@@ -41,7 +41,7 @@
     "@effect/vitest": "4.2.1",
     "@opensmallwiki/core": "*",
     "@opsydyn/oxlint-effect": "2.7.0",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "effect": "4.2.1",
     "esbuild": "0.28.2",
     "knip": "6.55.0",
