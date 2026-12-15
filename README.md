@@ -1,40 +1,60 @@
 # OpenSmallWiki
 
-A small, model-free tool for maintaining per-page Wiki Claims. OpenCode (or a
-person) researches the repository and writes page content; this CLI manages the
-corresponding Claims sidecar and synchronizes page frontmatter. It does not generate page content.
+**Keep the evidence behind your Markdown wiki current, without an AI agent or model API key.**
 
-This is an independent implementation, not a full OpenWiki lifecycle
-replacement. Its sidecar uses a similar version-1 shape, but compatibility with
-every OpenWiki version or evidence format is not guaranteed.
+OpenSmallWiki is an independent reimplementation of the repository Claims workflow
+from [OpenWiki](https://github.com/langchain-ai/openwiki). It takes the part that
+tracks factual statements back to repository files and makes it available as a
+standalone CLI and a read-only GitHub Action. You write or edit the Markdown and
+decide what the Claims should say. The CLI records the evidence and maintains
+the sidecar and frontmatter; the Action reports what needs review in CI.
 
-For the code and distribution boundaries, see [Architecture](docs/architecture.md).
+Compatibility targets the tested
+[OpenWiki v0.9.0 repository evidence format](#how-claims-and-evidence-work).
+Page generation, agent integrations, search, and the visualizer remain
+features of upstream OpenWiki.
 
-## Requirements and workflow
+[Quick start](#quick-start) · [Maintain a page](#keep-your-wiki-current) ·
+[Check in GitHub Actions](#read-only-github-action) · [Develop](#development)
 
-Node.js 22.19 or later is required. Run `npm ci --ignore-scripts` in a fresh source
-checkout before using update. From this checkout, run the CLI with
-`node /path/to/opensmallwiki/dist/cli.js`; the commands below use the
-installed executable name `opensmallwiki`. To install a local checkout into a
-directory you choose without publishing it:
+## Quick start
+
+### 1. Run the CLI
+
+Use [Node.js 22.19.0 or later](https://nodejs.org/). The CLI is not published
+on npm by this project yet. From a checkout of OpenSmallWiki with the
+checked-in `dist/` directory, run the CLI directly. It does not need
+`node_modules`, even for `update`:
 
 ```sh
-npm install --ignore-scripts --prefix /path/to/cli-install /path/to/opensmallwiki
-/path/to/cli-install/node_modules/.bin/opensmallwiki show --root . --page /openwiki/guide/setup.md
+node /path/to/opensmallwiki/dist/cli.js --help
 ```
 
-Alternatively, put `/path/to/cli-install/node_modules/.bin` on your `PATH`.
-`--root` defaults to the current directory; `--page` is a path such as
-`/openwiki/guide/setup.md`.
+The examples below use the `opensmallwiki` executable name. You can use the
+same commands with `node /path/to/opensmallwiki/dist/cli.js` in its place, or
+pack and install a local checkout:
 
 ```sh
-opensmallwiki init                   # create missing Wiki starter files
-opensmallwiki list                   # list materialized pages
-opensmallwiki check --all           # check materialized pages and sidecars
-opensmallwiki changes --since HEAD  # report committed, staged, unstaged and untracked changes
-opensmallwiki --help                 # command overview
-opensmallwiki --version
+# Run from the OpenSmallWiki checkout.
+npm pack --ignore-scripts
+npm install --global --ignore-scripts ./opensmallwiki-0.1.0.tgz
 ```
+
+Use the filename printed by `npm pack` if the version differs. Then change to
+the repository that owns the Wiki.
+
+### 2. Initialize or inspect your Wiki
+
+```sh
+opensmallwiki init
+opensmallwiki list
+opensmallwiki check --all
+```
+
+`--root` defaults to the current directory. Page IDs start with `/openwiki/`,
+for example `/openwiki/guide/setup.md`. For an existing OpenWiki repository, you
+can run `list` or `check --all` directly to see which pages and Claims the tool
+can read.
 
 `init [path]` uses an existing directory and creates `openwiki/index.md` and
 `openwiki/INSTRUCTIONS.md` only when absent; existing Wiki files are preserved.
@@ -47,15 +67,18 @@ or duplicate markers, links and non-regular instruction files are rejected.
 Initialization is not a transaction across files; inspect results after an error,
 and do not run concurrent writers. `list` does not check evidence hashes;
 it reports invalid sidecars and visible discovery issues. `check --all` uses
-the same materialized-file scope as the Action described below.
+the same materialized-file scope as the [Action](#read-only-github-action).
 
-`changes --since REV` reports changes from the selected Git commit to HEAD,
-followed by staged, unstaged and untracked changes, applying `.openwikiignore`.
+## Keep your Wiki current
+
+`opensmallwiki changes --since REV` reports changes from the selected Git commit
+to HEAD, followed by staged, unstaged and untracked changes, applying
+`.openwikiignore`.
 It needs an available baseline in a Git repository; it reports if the repository
 is shallow and does not fetch missing history. This is a research aid, not a
 guarantee of complete history or Wiki freshness.
 
-1. Edit the Markdown page directly.
+1. Create or edit the Markdown page directly, for example `openwiki/guide/setup.md`.
 2. Inspect its existing Claims:
 
    ```sh
@@ -63,7 +86,8 @@ guarantee of complete history or Wiki freshness.
    ```
 
    A missing sidecar is shown as `null` in JSON output.
-3. Submit explicit changes as one JSON object on standard input:
+3. Submit explicit changes as one JSON object on standard input. Replace the
+   example statement and evidence with a file and fact from your repository:
 
    ```sh
    opensmallwiki update --root . --page /openwiki/guide/setup.md <<'JSON'
@@ -74,65 +98,57 @@ guarantee of complete history or Wiki freshness.
          "evidence": [{ "resource": "repo://src/setup.js" }]
        }
      ],
-      "confirmedClaimIds": [],
-      "retractedClaimIds": []
+     "confirmedClaimIds": [],
+     "retractedClaimIds": []
    }
    JSON
    ```
 
-   A `claims` entry without an ID adds a Claim with a generated UUID. To revise,
-   supply an existing `id`, a replacement `statement`, and the complete
-    `evidence` array. Use `confirmedClaimIds` for existing Claims whose
-    statements and evidence resources remain unchanged after review; their
-    evidence hashes are refreshed from the current files. For example:
+   An entry in `claims` without an ID adds a Claim with a generated UUID. To
+   revise one, supply its `id`, a replacement `statement`, and the complete
+   `evidence` array. Use `confirmedClaimIds` after reviewing existing statements
+   and their evidence; confirmation refreshes hashes and fails if the evidence
+   is missing or unsupported. Use `retractedClaimIds` to remove existing Claims.
+   Unspecified Claims keep their IDs, statements and stored evidence. Duplicate
+   decisions and unknown IDs are rejected.
 
-    ```json
-    { "confirmedClaimIds": ["claim-id"] }
-    ```
-
-    Confirmation fails if an evidence file is missing or unsupported.
-    `retractedClaimIds` contains existing IDs to remove.
-   Unspecified Claims retain their IDs, statements and stored evidence.
-   Duplicate decisions and unknown IDs are rejected. Evidence must be existing
-    repository files or line ranges, such as `{ "resource": "repo://src/main.js#L10-L24" }`. Ordinary
-   dotfiles such as `repo://.github/workflows/ci.yml` are supported; Git
-    metadata and Wiki files are excluded. Paths may use percent encoding;
-    external resources are not supported for new or revised Claims. Existing
-    unspecified Claims with other evidence formats are reported as unsupported.
-    Before saving, `update` checks the evidence of **all resulting Claims**;
-    if any is changed, unsupported or unresolved, the update fails before
-    changing either file. Explicitly confirm, revise or retract those Claims
-    as appropriate before saving.
+   Before saving, `update` checks the evidence of **all resulting Claims**.
+   If anything is changed, unsupported or unresolved, the update fails before
+   changing either file. Confirm, revise or retract those Claims as appropriate.
 4. Check the page:
 
    ```sh
    opensmallwiki check --root . --page /openwiki/guide/setup.md
    ```
 
-Output is human-readable text by default. Add `--json` for machine-readable
-output; the single-page `show`, `update`, and `check` JSON shapes are unchanged
-from the previous JSON-only interface. Errors go to stderr, as JSON when
-`--json` is set. `update` always reads its decisions as JSON from stdin.
-`check` and `list` exit 2 when they detect issues; errors exit 1. An
-uncertain save exits 3: **inspect both the page and sidecar before deciding what to
-do; do not automatically retry**. The update command reads at most 1 MiB of
-UTF-8 JSON.
+Add `--json` to a command for machine-readable output. Errors go to stderr,
+as JSON when `--json` is set. `update` reads up to 1 MiB of UTF-8 JSON from
+stdin. `check` and `list` exit `2` for findings; ordinary errors exit `1`.
+An uncertain save exits `3`: **inspect the page and sidecar before retrying**.
+
+## How Claims and evidence work
+
+Evidence points to existing repository files or line ranges, for example
+`repo://src/main.js#L10-L24`. Ordinary dotfiles such as
+`repo://.github/workflows/ci.yml` are supported; Git metadata and Wiki files
+are excluded. Paths may use percent encoding. New or revised Claims do not
+accept external resources, and checks report unsupported stored formats.
 
 The sidecar is stored under `openwiki/.claims/`, with a hash of the current
 Markdown bytes and hashes for explicitly added, revised or confirmed evidence.
 OpenSmallWiki implements the OpenWiki v0.9.0 repository evidence format:
-UTF-8-decoded text is hashed, and line-range versions contain relocation metadata. An unchanged range
-can move without being reported changed; confirmation records its new location.
+UTF-8-decoded text is hashed, and line-range versions contain relocation
+metadata. An unchanged range can move without being reported changed;
+confirmation records its new location.
 Changed ranges are reported, and ambiguous or missing ranges are unresolved.
-Earlier OpenSmallWiki releases hashed raw file bytes: existing evidence for files
-with invalid UTF-8 may report changed after this upgrade. Review and confirm it
+Earlier OpenSmallWiki snapshots hashed raw file bytes. Existing evidence for files
+with invalid UTF-8 may now report changed. Review and confirm it
 to refresh its version. Different invalid byte sequences can decode to the same
 replacement character and therefore have the same evidence hash.
 The implementation links to pinned upstream source at the compatibility rules.
 The upstream MIT notice is in [OpenWiki.txt](docs/licenses/OpenWiki.txt).
-Evidence resolution applies `.openwikiignore` rules and stricter local path
-checks; this is not a full OpenWiki lifecycle replacement. The ignore matcher
-does not restrict OpenCode's other tools.
+Evidence resolution applies `.openwikiignore` rules and local path checks.
+Those rules also filter `changes`; they do not constrain other programs.
 Each successful `update`, including an empty one, projects the resulting Claim
 evidence into the page's OKF `sources` and stamps an `opensmallwiki/<version>`
 verification event when Claims remain. It replaces previous OpenWiki or
@@ -153,17 +169,35 @@ filesystem changes.
 
 ## Read-only GitHub Action
 
-The composite Action in `action.yml` runs the checker without a model or Git
-fetch. The runner must already have Node 22.19 or later. For example, after
-checking out this Action into `path/to/opensmallwiki` and the target repository
-into `target`, a workflow can use:
+The composite Action checks the Wiki in the calling repository. It runs with
+the runner's Node.js, reads the checkout, and needs no npm install or model
+credentials. Save this as `.github/workflows/wiki-claims.yml` in the repository
+you want to check. The example pins a preview commit; there is no published
+version tag yet.
 
 ```yaml
-- uses: ./path/to/opensmallwiki
-  id: wiki
-  with:
-    root: target
+name: Check Wiki Claims
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  wiki:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: biwsantang/opensmallwiki@4c677ad33147571b141efc7eb1ad753e34a191f6
+        id: wiki
+        with:
+          root: .
 ```
+
+For local development of the Action, use `./path/to/opensmallwiki` after
+checking it out inside the workflow workspace.
 
 The root must resolve within `GITHUB_WORKSPACE`. The Action prints a JSON
 report and writes a job summary. Inputs:
@@ -207,7 +241,10 @@ and `empty` are not claims of complete Wiki freshness, source coverage or factua
 correctness. The Action is not a sandbox; use a trusted checkout and runner.
 The output-path checks are not atomic against concurrent filesystem changes.
 
-## Tests
+## Development
+
+For runtime composition, package boundaries and save behavior, see
+[Architecture](docs/architecture.md).
 
 Run `npm test` in this checkout. Node's test runner exercises the distributed
 CLI, Action and package through disposable fixtures; Vitest and `@effect/vitest`
@@ -217,10 +254,12 @@ Effect requirement. These tests do not establish hosted GitHub Actions behavior.
 For development, run `npm ci`. Its `prepare` script patches the workspace
 TypeScript and Oxlint installations with the Effect language service. Configure
 your editor to use the workspace TypeScript version and restart its TypeScript
-server after installation. Effect diagnostics remain enabled in the editor, so
-an editor with Oxlint integration may report some diagnostics twice. Patched
-`tsc` reports Effect warnings without failing the typecheck; Effect errors still
-fail it.
+server after installation. If you use the Oxc VS Code extension, point
+`oxc.configPath` at this checkout's `oxlint.config.mjs`; the pinned Oxlint
+does not discover that filename automatically. Effect diagnostics remain
+enabled in the editor, so an editor with Oxlint integration may report some
+diagnostics twice. Patched `tsc` reports Effect warnings without failing
+the typecheck; Effect errors still fail it.
 
 For environments that prohibit install scripts, `npm ci --ignore-scripts` is
 also supported: `npm run lint` uses the Effect runner without patching. Run
@@ -233,7 +272,9 @@ OPENCODE_TEST_EFFECT_PATCH=1 node --test tests/packaging/lint.test.js
 ```
 
 Run `npm run check` for type-aware Oxlint with `@effect/tsgo` and
-`@opsydyn/oxlint-effect`, plus Oxfmt checks. `npm run format` formats TypeScript,
+`@opsydyn/oxlint-effect`, plus Oxfmt checks. Oxlint warnings fail `check`, as in
+pre-commit; the separate Effect diagnostic warnings are advisory.
+`npm run format` formats TypeScript,
 JavaScript, and build scripts with Oxfmt. Use
 `npm run knip` for unused files, exports and
 dependencies, and `npm run typecheck` for strict TypeScript. The TypeScript
