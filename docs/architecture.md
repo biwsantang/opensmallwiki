@@ -65,6 +65,11 @@ Providers remain visible via `Layer.provideMerge` only where host code also
 uses them. The CLI supplies its update, init, and Git providers on their
 respective command paths.
 
+The Action's startup passes runner settings as data. `ActionLayer.ts` supplies
+`WikiRead`, PR comment delivery, and runner output; the runner gets those
+capabilities from Effect. Runner output writes directly to the process streams
+so the JSON report and GitHub workflow commands keep their existing format.
+
 Each app supplies Node implementations of Effect's `FileSystem`, `Path`, and
 `Digest` at startup. The Action composes its checkout catalog, claim reader,
 and evidence source alongside the runner's platform services. The CLI adds Wiki

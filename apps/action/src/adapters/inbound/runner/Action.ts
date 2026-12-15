@@ -13,7 +13,8 @@ import { replace, replaceAll, startsWith } from 'effect/String';
 import { actionErrorMessage, ActionInputError } from '../../ActionErrors.js';
 import { inputOrDefault, runnerInput, validateActionConfig } from '../../../infrastructure/ActionConfig.js';
 import { counts, marker, render } from './ActionReport.js';
-import type { ActionDependencies, ActionReport } from '../../ActionTypes.js';
+import { PullRequestComments, RunnerOutput } from '../../ActionServices.js';
+import type { ActionReport } from '../../ActionTypes.js';
 import type { ActionConfig } from '../../../infrastructure/ActionConfig.js';
 
 const repositoryName = /^[\w.-]+\/[\w.-]+$/u;
@@ -94,17 +95,13 @@ const deliverComment = Effect.fn('deliverActionComment')(function* ({
   body,
   markerText,
   report,
-  request,
   commentOn,
-  postComment,
 }: {
   env: NodeJS.ProcessEnv;
   body: string;
   markerText: string;
   report: ActionReport;
-  request?: typeof fetch;
   commentOn: string;
-  postComment: ActionDependencies['postComment'];
 }) {
   const fs = yield* FileSystem.FileSystem;
 
@@ -149,47 +146,37 @@ const deliverComment = Effect.fn('deliverActionComment')(function* ({
     ActionInputError.make({ message: 'GitHub token is missing' }),
   );
 
-  return yield* postComment({
+  const comments = yield* PullRequestComments;
+  return yield* comments.post({
     api: replace(api, /\/$/u, ''),
     repository: context.repository,
     number: context.number,
     token,
     body,
-    request,
     markerText,
     create: commentOn === 'always' || contains(['issues', 'error'], report.status),
   });
 });
 
-export const actionEffect = Effect.fn('runWikiAction')(function* ({
-  env,
-  config,
-  deps,
-}: {
-  env: NodeJS.ProcessEnv;
-  config: ActionConfig;
-  deps: ActionDependencies;
-}) {
+export const actionEffect = Effect.fn('runWikiAction')(function* ({ env, config }: { env: NodeJS.ProcessEnv; config: ActionConfig }) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
+  const runnerOutput = yield* RunnerOutput;
   let output: string | undefined;
   let summary: string | undefined;
   let workspace: string | undefined;
   let selected: string | undefined;
 
-  const failedWikiReport = ({ formatMessage }: { formatMessage: () => string }): ActionReport => {
-    deps.error(`Wiki check error: ${formatMessage()}`);
-    return { status: 'error', pagesChecked: 0, issues: [] };
-  };
+  const failedWikiReport = (cause: unknown) =>
+    runnerOutput
+      .error(`Wiki check error: ${actionErrorMessage(cause)}`)
+      .pipe(Effect.as<ActionReport>({ status: 'error', pagesChecked: 0, issues: [] }));
 
   const appendRunnerFile = Effect.fn('appendActionRunnerFile')(
     ({ path, contents, label }: { path: string; contents: string; label: 'job summary' | 'Action output' }) =>
-      Effect.match(fs.writeFileString(path, contents, { flag: 'a' }), {
-        onSuccess: () => true,
-        onFailure: (error) => {
-          deps.error(`Cannot write ${label}: ${actionErrorMessage(error)}`);
-          return false;
-        },
+      Effect.matchEffect(fs.writeFileString(path, contents, { flag: 'a' }), {
+        onSuccess: () => Effect.succeed(true),
+        onFailure: (error) => runnerOutput.error(`Cannot write ${label}: ${actionErrorMessage(error)}`).pipe(Effect.as(false)),
       }),
   );
 
@@ -239,21 +226,15 @@ export const actionEffect = Effect.fn('runWikiAction')(function* ({
     );
 
     const wiki = yield* WikiRead;
-    return yield* Effect.match(wiki.checkWiki(checkedRoot), {
-      onSuccess: (value): ActionReport => value,
-      onFailure: ({ cause }) =>
-        failedWikiReport({
-          formatMessage: () => actionErrorMessage(cause),
-        }),
+    return yield* Effect.matchEffect(wiki.checkWiki(checkedRoot), {
+      onSuccess: Effect.succeed,
+      onFailure: ({ cause }) => failedWikiReport(cause),
     });
   });
 
-  const report = yield* Effect.match(wikiCheck, {
-    onSuccess: (value): ActionReport => value,
-    onFailure: (error) =>
-      failedWikiReport({
-        formatMessage: () => actionErrorMessage(error),
-      }),
+  const report = yield* Effect.matchEffect(wikiCheck, {
+    onSuccess: Effect.succeed,
+    onFailure: failedWikiReport,
   });
 
   const rootKey = pipe(
@@ -292,31 +273,29 @@ export const actionEffect = Effect.fn('runWikiAction')(function* ({
   const commentStatus = yield* matchBoolean(config.comment === 'true' && env.GITHUB_EVENT_NAME === 'pull_request', {
     onFalse: () => Effect.succeed('skipped' as const),
     onTrue: () =>
-      Effect.match(
+      Effect.matchEffect(
         deliverComment({
           env,
           body,
           markerText,
           report,
-          request: deps.commentRequest,
           commentOn: config.commentOn,
-          postComment: deps.postComment,
         }),
         {
           onFailure: (error) => {
             const detail = pipe(actionErrorMessage(error), replaceAll(/[\r\n]/gu, ' '));
 
-            deps.error(`::warning::OpenSmallWiki could not post the PR comment: ${detail}`);
-
-            return 'failed' as const;
+            return runnerOutput
+              .error(`::warning::OpenSmallWiki could not post the PR comment: ${detail}`)
+              .pipe(Effect.as('failed' as const));
           },
-          onSuccess: (status) => status,
+          onSuccess: Effect.succeed,
         },
       ),
   });
 
   const reportJson = yield* serializeJsonText(report).pipe(Effect.orDie);
-  deps.log(reportJson);
+  yield* runnerOutput.log(reportJson);
   const totals = counts(report);
 
   const outputWritten = yield* Option.match(runnerInput(output), {

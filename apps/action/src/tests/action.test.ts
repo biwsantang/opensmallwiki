@@ -17,7 +17,7 @@ import { requestUrl } from '../../../../tests/support/request-url.js';
 import { actionEffect as runAction } from '../adapters/inbound/runner/Action.js';
 import { commentEffect } from '../adapters/outbound/github/PullRequestComments.js';
 import { loadActionConfig } from '../infrastructure/ActionConfig.js';
-import type { ActionDependencies } from '../adapters/ActionTypes.js';
+import { PullRequestComments, RunnerOutput } from '../adapters/ActionServices.js';
 
 const actionTestPlatform = [nodeFileSystem, nodePath, layerDigest] as const;
 
@@ -28,10 +28,20 @@ const actionEffect = ({
   deps,
 }: {
   env: NodeJS.ProcessEnv;
-  deps: Omit<ActionDependencies, 'postComment'> & { checkWiki: CheckWiki };
+  deps: {
+    checkWiki: CheckWiki;
+    log: (value: string) => void;
+    error: (value: string) => void;
+    commentRequest?: typeof fetch;
+  };
 }) => {
-  const { checkWiki, ...runner } = deps;
-  return runAction({ env, config: loadActionConfig(env), deps: { ...runner, postComment: commentEffect } }).pipe(
+  const { checkWiki, log, error, commentRequest } = deps;
+  return runAction({ env, config: loadActionConfig(env) }).pipe(
+    Effect.provideService(PullRequestComments, { post: (options) => commentEffect({ ...options, request: commentRequest }) }),
+    Effect.provideService(RunnerOutput, {
+      log: (value) => Effect.sync(() => log(value)),
+      error: (value) => Effect.sync(() => error(value)),
+    }),
     Effect.provideService(WikiRead, {
       checkWiki,
       listPages: () => Effect.die('unexpected list'),

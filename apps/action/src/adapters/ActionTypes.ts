@@ -1,5 +1,3 @@
-import type { Effect } from 'effect/Effect';
-
 export interface ActionFinding {
   code: string;
   page?: string;
@@ -12,13 +10,6 @@ export interface ActionReport {
   status: 'ok' | 'empty' | 'issues' | 'error';
   pagesChecked: number;
   issues: ActionFinding[];
-}
-
-export interface ActionDependencies {
-  log(value: string): void;
-  error(value: string): void;
-  postComment: (options: CommentOptions) => Effect<'posted' | 'updated' | 'skipped', Error>;
-  commentRequest?: typeof fetch;
 }
 
 export interface CommentOptions {

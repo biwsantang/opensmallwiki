@@ -84,6 +84,7 @@ test(
         'packages/shared-utils/src/Utf8.ts',
         'packages/shared-utils/src/index.ts',
         'apps/action/src/adapters/ActionErrors.ts',
+        'apps/action/src/adapters/ActionServices.ts',
         'apps/action/src/adapters/ActionTypes.ts',
         'apps/action/src/adapters/inbound/runner/Action.ts',
         'apps/action/src/adapters/inbound/runner/ActionReport.ts',
