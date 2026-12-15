@@ -1,15 +1,13 @@
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
-import * as FileSystem from 'effect/FileSystem';
-import * as Path from 'effect/Path';
 import { isTruthy } from 'effect/Predicate';
 import { split } from 'effect/String';
-import { errorMessage, nullIfNotFound } from '@opensmallwiki/shared-utils/platform-error';
-import { checkEvidence } from '@opensmallwiki/core';
+import { errorMessage } from '@opensmallwiki/shared-utils/platform-error';
 import { evidencePath, supportedEvidence } from '@opensmallwiki/core/wiki/checkout-format';
 import { EvidenceObservationFailure, EvidenceSource } from '@opensmallwiki/core/wiki/ports/evidence-source';
 import { EvidenceExternalError, unwrapEvidenceFailure } from './EvidenceErrors.js';
-import type { Evidence, EvidenceClaim } from '@opensmallwiki/core/wiki/checkout-format';
+import { checkoutPaths } from './CheckoutSidecar.js';
+import type { Evidence } from '@opensmallwiki/core/wiki/checkout-format';
 
 export { supportedEvidence } from '@opensmallwiki/core/wiki/checkout-format';
 export type { Evidence } from '@opensmallwiki/core/wiki/checkout-format';
@@ -25,48 +23,19 @@ export class EvidenceRepository extends Context.Service<EvidenceRepository, Evid
   '@opensmallwiki/core/evidence/evidence/EvidenceRepository',
 ) {}
 
-export const safePathEffect = Effect.fn('safePath')(function* ({
-  root,
-  parts,
-  allowMissing = false,
-}: {
-  root: string;
-  parts: readonly string[];
-  allowMissing?: boolean;
-}) {
-  const adapter = yield* EvidenceRepository;
-  const fs = yield* FileSystem.FileSystem;
-  const paths = yield* Path.Path;
-  let path = root;
-  let missing = false;
-
-  const inspect = Effect.fnUntraced(function* (candidate: string) {
-    const stat = fs.lstat(candidate);
-    return yield* Effect.filterOrFail(
-      allowMissing ? nullIfNotFound(stat) : stat,
-      (entry) => entry?.type !== 'SymbolicLink',
-      () => adapter.error('Symlink path is not supported'),
-    );
-  });
-
-  for (const part of parts) {
-    path = paths.join(path, part);
-    missing = missing || (yield* inspect(path)) === null;
-  }
-
-  return path;
-});
-
-export const resolveEvidenceEffect = Effect.fn('resolveEvidence')(function* ({
-  root,
-  resource,
-  previousVersion,
-}: {
-  root: string;
-  resource: string;
-  previousVersion?: string;
-}) {
-  const adapter = yield* EvidenceRepository;
+const resolveEvidence = Effect.fn('resolveEvidence')(function* (
+  {
+    root,
+    resource,
+    previousVersion,
+  }: {
+    root: string;
+    resource: string;
+    previousVersion?: string;
+  },
+  adapter: EvidenceRepository['Service'],
+  safePath: Effect.Success<typeof checkoutPaths>['safePath'],
+) {
   yield* Effect.fromResult(evidencePath(resource)).pipe(Effect.mapError(({ message }) => adapter.error(message)));
 
   const parsed = yield* Effect.try({
@@ -74,7 +43,7 @@ export const resolveEvidenceEffect = Effect.fn('resolveEvidence')(function* ({
     catch: (cause) => EvidenceExternalError.make({ cause }),
   });
 
-  yield* safePathEffect({ root, parts: split(parsed.path, '/') });
+  yield* safePath({ root, parts: split(parsed.path, '/') });
 
   const resolving = Effect.tryPromise({
     try: () => adapter.resolve(root, resource, previousVersion),
@@ -88,14 +57,19 @@ export const resolveEvidenceEffect = Effect.fn('resolveEvidence')(function* ({
   );
 });
 
+export const resolveEvidenceEffect = Effect.fnUntraced(function* (input: Parameters<typeof resolveEvidence>[0]) {
+  const adapter = yield* EvidenceRepository;
+  const { safePath } = yield* checkoutPaths;
+  return yield* resolveEvidence(input, adapter, safePath);
+});
+
 export const checkoutEvidenceSource = Effect.gen(function* () {
   const adapter = yield* EvidenceRepository;
-  const platform = yield* Effect.context<EvidenceRepository | FileSystem.FileSystem | Path.Path>();
+  const { safePath } = yield* checkoutPaths;
   return EvidenceSource.of({
     supports: (item) => supportedEvidence({ item, adapter }),
     observe: (input) =>
-      resolveEvidenceEffect(input).pipe(
-        Effect.provideContext(platform),
+      resolveEvidence(input, adapter, safePath).pipe(
         Effect.mapError((failure) => {
           const cause = unwrapEvidenceFailure(failure);
           return EvidenceObservationFailure.make({ cause, detail: errorMessage(cause) });
@@ -103,6 +77,3 @@ export const checkoutEvidenceSource = Effect.gen(function* () {
       ),
   });
 });
-
-export const evidenceIssuesEffect = (input: { root: string; claims: readonly EvidenceClaim[] }) =>
-  checkEvidence(input).pipe(Effect.provideServiceEffect(EvidenceSource, checkoutEvidenceSource));

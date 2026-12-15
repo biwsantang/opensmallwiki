@@ -1,17 +1,14 @@
 import { assert, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
-import * as Layer from 'effect/Layer';
 import * as Match from 'effect/Match';
 import * as PlatformError from 'effect/PlatformError';
 import * as Result from 'effect/Result';
 import * as EffectString from 'effect/String';
 import { vi } from 'vitest';
-import { ClaimsError, SidecarValidationError } from '@opensmallwiki/core/claims/error';
 import { pagePartsEffect, validateSidecar } from '@opensmallwiki/core/wiki/checkout-format';
 import { fileInfo } from '../../../../tests/support/file-info.js';
-import { EvidenceRepository } from '../adapters/outbound/checkout/CheckoutEvidence.js';
-import { readSidecarEffect } from '../adapters/outbound/checkout/CheckoutSidecar.js';
+import { readSidecar } from '../adapters/outbound/checkout/CheckoutSidecar.js';
 
 const valid = () => ({
   schemaVersion: 1,
@@ -57,13 +54,6 @@ const sidecarFailure = ({
 };
 
 it.effect('validates page paths without throwing and preserves error categories', () => {
-  const adapter = EvidenceRepository.of({
-    parse: () => ({ path: 'file' }),
-    parseLineVersion: () => false,
-    error: (message) => ClaimsError.make({ message, code: 'invalid' }),
-    resolve: () => Promise.resolve(null),
-  });
-
   const checks = Effect.gen(function* () {
     yield* Effect.forEach(
       [
@@ -91,7 +81,7 @@ it.effect('validates page paths without throwing and preserves error categories'
     assert.deepStrictEqual(value, ['guide', 'start here.md']);
   });
 
-  return Effect.provideService(checks, EvidenceRepository, adapter);
+  return checks;
 });
 
 it.effect('handles missing and unreadable sidecars through the injected filesystem', () => {
@@ -109,11 +99,6 @@ it.effect('handles missing and unreadable sidecars through the injected filesyst
   ]);
 
   const decoderMessage = invalidUtf8Message(bytes);
-  const messages: string[] = [];
-
-  const expected = SidecarValidationError.make({
-    message: 'adapter failure',
-  });
 
   const directoryInfo = fileInfo('Directory');
   const fileEntryInfo = fileInfo('File');
@@ -173,55 +158,36 @@ it.effect('handles missing and unreadable sidecars through the injected filesyst
   const lstat = vi.spyOn(fs, 'lstat');
   const readFile = vi.spyOn(fs, 'readFile');
 
-  const adapter = EvidenceRepository.of({
-    parse: () => ({ path: 'file' }),
-    parseLineVersion: () => false,
-    error: (message) => {
-      messages.push(message);
-      return message === `Cannot read sidecar: ${decoderMessage}` ? expected : ClaimsError.make({ message, code: 'invalid' });
-    },
-    resolve: () => Promise.resolve(null),
-  });
-
-  const layer = Layer.merge(Layer.succeed(EvidenceRepository, adapter), Layer.succeed(FileSystem.FileSystem, fs));
-
   const checks = Effect.gen(function* () {
-    const value = yield* readSidecarEffect({ path: '/missing' });
+    const value = yield* readSidecar(fs, '/missing');
     assert.isNull(value);
-    const removed = yield* readSidecarEffect({ path: '/removed' });
+    const removed = yield* readSidecar(fs, '/removed');
     assert.isNull(removed);
 
-    const directory = yield* Effect.flip(readSidecarEffect({ path: '/directory' }));
+    const directory = yield* Effect.flip(readSidecar(fs, '/directory'));
 
     assert.strictEqual(directory.message, 'Sidecar must be a regular file');
 
-    const error = yield* Effect.flip(readSidecarEffect({ path: '/unreadable' }));
+    const error = yield* Effect.flip(readSidecar(fs, '/unreadable'));
 
     assert.strictEqual(error.message, 'Cannot read sidecar: EACCES: permission denied');
 
-    const unreadableDuringRead = yield* Effect.flip(readSidecarEffect({ path: '/unreadable-during-read' }));
+    const unreadableDuringRead = yield* Effect.flip(readSidecar(fs, '/unreadable-during-read'));
 
     assert.strictEqual(unreadableDuringRead.message, error.message);
 
-    const invalid = yield* Effect.flip(readSidecarEffect({ path: '/invalid' }));
+    const invalid = yield* Effect.flip(readSidecar(fs, '/invalid'));
 
-    assert.strictEqual(invalid, expected);
+    assert.strictEqual(invalid.code, 'invalid');
+    assert.strictEqual(invalid.message, `Cannot read sidecar: ${decoderMessage}`);
 
-    const duplicate = yield* Effect.flip(readSidecarEffect({ path: '/duplicate-keys' }));
+    const duplicate = yield* Effect.flip(readSidecar(fs, '/duplicate-keys'));
 
     assert.strictEqual(duplicate.message, 'Cannot read sidecar: Duplicate JSON property');
 
-    const invalidSidecar = yield* Effect.flip(readSidecarEffect({ path: '/invalid-sidecar' }));
+    const invalidSidecar = yield* Effect.flip(readSidecar(fs, '/invalid-sidecar'));
 
     assert.strictEqual(invalidSidecar.message, 'Invalid sidecar');
-    assert.deepStrictEqual(messages, [
-      'Sidecar must be a regular file',
-      'Cannot read sidecar: EACCES: permission denied',
-      'Cannot read sidecar: EACCES: permission denied',
-      `Cannot read sidecar: ${decoderMessage}`,
-      'Cannot read sidecar: Duplicate JSON property',
-      'Invalid sidecar',
-    ]);
     assert.deepStrictEqual(lstat.mock.calls, [
       ['/missing'],
       ['/removed'],
@@ -241,7 +207,7 @@ it.effect('handles missing and unreadable sidecars through the injected filesyst
     ]);
   });
 
-  return Effect.provide(checks, layer);
+  return checks;
 });
 
 it.effect('preserves structurally valid sidecars including unsupported evidence', () =>

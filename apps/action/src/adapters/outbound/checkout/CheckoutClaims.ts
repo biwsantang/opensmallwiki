@@ -1,6 +1,5 @@
 import { ClaimsError } from '@opensmallwiki/core/claims/error';
 import { errorMessage, nullIfNotFound, originalPlatformError } from '@opensmallwiki/shared-utils/platform-error';
-import { sha256Hex } from '@opensmallwiki/core/sha256';
 import {
   claimSidecarParts,
   evidencePath,
@@ -15,7 +14,7 @@ import {
 import { ClaimReader, ClaimReadFailure } from '@opensmallwiki/core/wiki/ports/claim-reader';
 import { EvidenceObservationFailure, EvidenceSource } from '@opensmallwiki/core/wiki/ports/evidence-source';
 import { decodeJsonEffect } from '@opensmallwiki/shared-utils/json';
-import { Digest } from 'effect/crypto/Digest';
+import { Digest, sha256 } from 'effect/crypto/Digest';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Layer from 'effect/Layer';
@@ -90,7 +89,7 @@ const claimReader = Layer.effect(
           root,
           sidecar,
           readPageVersion: fs.readFile(markdown).pipe(
-            Effect.flatMap((value) => sha256Hex({ value }).pipe(Effect.provideService(Digest, digest))),
+            Effect.flatMap((value) => digest.digestHex(sha256, value)),
             Effect.map((hash) => `sha256:${hash}`),
             Effect.mapError(readFailure),
           ),

@@ -1,12 +1,11 @@
 import { isArray, join, map } from 'effect/Array';
-import { SecureRandom } from 'effect/crypto/SecureRandom';
 import * as Effect from 'effect/Effect';
 import { and, isString } from 'effect/Predicate';
 import { keys } from 'effect/Record';
 import * as Schema from 'effect/Schema';
 import { ClaimsError } from '../domain/model/ClaimsError.js';
 import { claimText, hasOnlyKeys } from '../../shared/validation.js';
-import { EvidenceSource } from '../domain/ports/EvidenceSource.js';
+import type { EvidenceSource } from '../domain/ports/EvidenceSource.js';
 import { checkEvidence } from './CheckClaims.js';
 import type { ClaimDecision, StoredClaim } from '../domain/model/ClaimTypes.js';
 import type { Evidence } from '../domain/model/EvidenceTypes.js';
@@ -34,8 +33,10 @@ export const validateDecisionsEffect = Effect.fn('validateClaimDecisions')(
   Effect.mapError(() => invalidClaims('Expected claims, confirmedClaimIds and retractedClaimIds arrays')),
 );
 
-const resolveDecisionEvidence = Effect.fnUntraced(function* ({ root, evidence }: { root: string; evidence: ClaimDecision['evidence'] }) {
-  const source = yield* EvidenceSource;
+const resolveDecisionEvidence = Effect.fnUntraced(function* (
+  { root, evidence }: { root: string; evidence: ClaimDecision['evidence'] },
+  source: EvidenceSource['Service'],
+) {
   const seen = new Set<string>();
 
   const duplicate = () => invalidClaims('Invalid or duplicate evidence resource');
@@ -61,9 +62,12 @@ const resolveDecisionEvidence = Effect.fnUntraced(function* ({ root, evidence }:
   );
 });
 
-const checkResultingClaims = Effect.fn('checkResultingClaims')(function* ({ root, claims }: { root: string; claims: StoredClaim[] }) {
+const checkResultingClaims = Effect.fn('checkResultingClaims')(function* (
+  { root, claims }: { root: string; claims: StoredClaim[] },
+  source: EvidenceSource['Service'],
+) {
   yield* Effect.filterOrFail(
-    checkEvidence({ root, claims }),
+    checkEvidence({ root, claims }, source),
     (issues) => issues.length === 0,
     (issues) => {
       const descriptions = map(issues, (issue) => `${issue.code}: ${issue.claimId} (${issue.resource})`);
@@ -75,16 +79,19 @@ const checkResultingClaims = Effect.fn('checkResultingClaims')(function* ({ root
   return claims;
 });
 
-export const applyDecisionsEffect = Effect.fn('applyClaimDecisions')(function* ({
-  root,
-  oldClaims,
-  input,
-}: {
-  root: string;
-  oldClaims: readonly StoredClaim[];
-  input: typeof decisionInput.Type;
-}) {
-  const source = yield* EvidenceSource;
+export const applyDecisionsEffect = Effect.fn('applyClaimDecisions')(function* (
+  {
+    root,
+    oldClaims,
+    input,
+  }: {
+    root: string;
+    oldClaims: readonly StoredClaim[];
+    input: typeof decisionInput.Type;
+  },
+  source: EvidenceSource['Service'],
+  newId: Effect.Effect<string>,
+) {
   const decisions = yield* validateDecisionsEffect(input);
 
   const claims = new Map(map(oldClaims, (claim) => [claim.id, claim] as const));
@@ -114,7 +121,7 @@ export const applyDecisionsEffect = Effect.fn('applyClaimDecisions')(function* (
 
     const isAdd = decision.id === undefined;
 
-    const candidateId = isAdd ? yield* Effect.flatMap(SecureRandom, (random) => random.uuidV4()) : decision.id;
+    const candidateId = isAdd ? yield* newId : decision.id;
 
     const id = yield* Effect.filterOrFail(
       Effect.succeed(candidateId),
@@ -124,10 +131,13 @@ export const applyDecisionsEffect = Effect.fn('applyClaimDecisions')(function* (
 
     touched.add(id);
 
-    const evidence = yield* resolveDecisionEvidence({
-      root,
-      evidence: decision.evidence,
-    });
+    const evidence = yield* resolveDecisionEvidence(
+      {
+        root,
+        evidence: decision.evidence,
+      },
+      source,
+    );
 
     claims.set(id, {
       id,
@@ -174,10 +184,13 @@ export const applyDecisionsEffect = Effect.fn('applyClaimDecisions')(function* (
   }
 
   return {
-    claims: yield* checkResultingClaims({
-      root,
-      claims: [...claims.values()],
-    }),
+    claims: yield* checkResultingClaims(
+      {
+        root,
+        claims: [...claims.values()],
+      },
+      source,
+    ),
     summary,
   };
 });

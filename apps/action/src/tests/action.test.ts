@@ -2,6 +2,8 @@ import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layer as nodeFileSystem } from '@effect/platform-node/NodeFileSystem';
 import { layer as nodePath, layerPosix as posixPathLayer, layerWin32 as windowsPathLayer } from '@effect/platform-node/NodePath';
 import { assert, expect, it } from '@effect/vitest';
+import { PageCatalogFailure } from '@opensmallwiki/core/wiki/catalog';
+import { WikiRead } from '@opensmallwiki/core/wiki/read';
 import { map } from 'effect/Array';
 import { match as matchBoolean } from 'effect/Boolean';
 import * as Effect from 'effect/Effect';
@@ -15,15 +17,32 @@ import { requestUrl } from '../../../../tests/support/request-url.js';
 import { actionEffect as runAction } from '../adapters/inbound/runner/Action.js';
 import { commentEffect } from '../adapters/outbound/github/PullRequestComments.js';
 import { loadActionConfig } from '../infrastructure/ActionConfig.js';
-import type { ActionDependencies, ActionReport } from '../adapters/ActionTypes.js';
+import type { ActionDependencies } from '../adapters/ActionTypes.js';
 
 const actionTestPlatform = [nodeFileSystem, nodePath, layerDigest] as const;
 
-const actionEffect = <E, R>({ env, deps }: { env: NodeJS.ProcessEnv; deps: Omit<ActionDependencies<E, R>, 'postComment'> }) =>
-  runAction({ env, config: loadActionConfig(env), deps: { ...deps, postComment: commentEffect } });
+type CheckWiki = WikiRead['Service']['checkWiki'];
 
-const checkOk = Effect.sync<ActionReport>(() => ({
-  status: 'ok',
+const actionEffect = ({
+  env,
+  deps,
+}: {
+  env: NodeJS.ProcessEnv;
+  deps: Omit<ActionDependencies, 'postComment'> & { checkWiki: CheckWiki };
+}) => {
+  const { checkWiki, ...runner } = deps;
+  return runAction({ env, config: loadActionConfig(env), deps: { ...runner, postComment: commentEffect } }).pipe(
+    Effect.provideService(WikiRead, {
+      checkWiki,
+      listPages: () => Effect.die('unexpected list'),
+      showClaims: () => Effect.die('unexpected show'),
+      checkClaims: () => Effect.die('unexpected page check'),
+    }),
+  );
+};
+
+const checkOk = Effect.sync(() => ({
+  status: 'ok' as const,
   pagesChecked: 1,
   issues: [],
 }));
@@ -47,7 +66,7 @@ it.effect.each([undefined, ''])('rejects a missing workspace path (%s)', (worksp
     const error = vi.fn<(message: string) => void>();
     const log = vi.fn<(message: string) => void>();
 
-    const checkWiki = vi.fn<ActionDependencies<never>['checkWiki']>(() => checkOk);
+    const checkWiki = vi.fn<CheckWiki>(() => checkOk);
 
     const action = actionEffect({
       env: { GITHUB_WORKSPACE: workspace },
@@ -523,7 +542,7 @@ it.effect('preserves external check failures in Action output', () =>
       const action = actionEffect({
         env: { GITHUB_WORKSPACE: '/workspace' },
         deps: {
-          checkWiki: () => Effect.fail(cause),
+          checkWiki: () => Effect.fail(PageCatalogFailure.make({ cause })),
           log: (value) => logs.push(value),
           error: (value) => errors.push(value),
         },

@@ -3,20 +3,23 @@ import { layer as nodePath } from '@effect/platform-node/NodePath';
 import { assert, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
+import * as Path from 'effect/Path';
 import { increment } from 'effect/Number';
 import { systemError } from 'effect/PlatformError';
 import * as Ref from 'effect/Ref';
 import { vi } from 'vitest';
-import { errorMessage } from '@opensmallwiki/shared-utils/platform-error';
 import { isRecord } from '@opensmallwiki/core/validation';
-import { unwrapSaveFailure } from '../adapters/outbound/checkout/ClaimsErrors.js';
-import { ClaimsError } from '@opensmallwiki/core/claims/error';
+import { SaveFailure, unwrapSaveFailure } from '../adapters/outbound/checkout/SaveFailure.js';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
-import { saveEffect, SaveFiles } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
+import { saveEffect as save, SaveFiles } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
 import type { SaveFileOperations, SaveInput } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
 import type { FileSystem } from 'effect/FileSystem';
 
 const directoryOptions = { prefix: 'effect-save-' };
+
+const saveEffect = Effect.fnUntraced(function* (input: SaveInput) {
+  return yield* save(input, yield* SaveFiles, yield* Path.Path);
+});
 
 const saveFilesForTest = ({ fs, overrides }: { fs: FileSystem; overrides: Partial<SaveFileOperations> }) =>
   Layer.succeed(SaveFiles, {
@@ -101,21 +104,14 @@ it.effect('writes the page in place and reports an uncertain sidecar rename with
         currentPage: Buffer.from('old page with trailing content'),
         nextPage: Buffer.from('new page'),
         sidecarContent: 'new sidecar',
-        uncertain: (error) =>
-          ClaimsError.make({
-            message: `uncertain: ${String(error)}`,
-            code: 'uncertain',
-          }),
       });
 
       const failure = yield* failureProgram.pipe(Effect.provide(layer), Effect.flip);
 
-      assert.strictEqual(failure._tag, 'SaveFailure');
-      assert.strictEqual(unwrapSaveFailure(failure), failure.cause);
+      assert.strictEqual(failure._tag, 'ClaimSaveUncertain');
       const lookalike = { _tag: 'SaveFailure', cause: 'external' };
       assert.strictEqual(unwrapSaveFailure(lookalike), lookalike);
-      assert.strictEqual(failure.operation, 'commit');
-      assert.strictEqual(errorMessage(failure.cause), 'uncertain: Error: injected');
+      assert.strictEqual(failure.cause, cause);
       assert.deepStrictEqual(renameFile.mock.calls, [[join(root, '.page.json.1.tmp'), sidecar]]);
       const generated = yield* Ref.get(uuidCalls);
       assert.strictEqual(generated, 1);
@@ -160,12 +156,11 @@ it.effect('preserves an existing temporary file and the original stage error', (
         currentPage: Buffer.from('old page'),
         nextPage,
         sidecarContent: 'new sidecar',
-        uncertain: () => assert.fail('Stage failure must not be uncertain'),
       });
 
       const failure = yield* failureProgram.pipe(Effect.provide(layer), Effect.flip);
 
-      assert.strictEqual(failure._tag, 'SaveFailure');
+      assert.ok(failure instanceof SaveFailure);
       assert.strictEqual(failure.operation, 'stage');
       assert.deepStrictEqual(comparePage.mock.calls, []);
       const original = failure.cause;
@@ -199,8 +194,6 @@ it.effect('cleans the staged sidecar when inspecting the page fails', () =>
         .fn<SaveFileOperations['lstat']>()
         .mockImplementation((path) => (path === markdown ? Effect.fail(fileOperationError({ method: 'lstat', cause })) : fs.lstat(path)));
 
-      const reportUncertain = vi.fn<SaveInput['uncertain']>().mockImplementation(() => assert.fail('Stat failure must not be uncertain'));
-
       const layer = saveFilesForTest({
         fs,
         overrides: {
@@ -215,15 +208,15 @@ it.effect('cleans the staged sidecar when inspecting the page fails', () =>
         currentPage: Buffer.from('old page'),
         nextPage: Buffer.from('new page'),
         sidecarContent: 'new sidecar',
-        uncertain: reportUncertain,
       });
 
       const failure = yield* failureProgram.pipe(Effect.provide(layer), Effect.flip);
 
+      assert.ok(failure instanceof SaveFailure);
       assert.strictEqual(failure.operation, 'stat');
+      assert.strictEqual(unwrapSaveFailure(failure), cause);
       assert.strictEqual(failure.cause, cause);
       assert.deepStrictEqual(failStat.mock.calls, [[markdown]]);
-      assert.deepStrictEqual(reportUncertain.mock.calls, []);
       const files = yield* fs.readDirectory(root);
       assert.deepStrictEqual(files.sort(), ['page.json', 'page.md']);
       const pageContent = yield* fs.readFileString(markdown);
@@ -259,11 +252,11 @@ it.effect('does not truncate a different file opened after inspecting the page',
         currentPage: Buffer.from('old page'),
         nextPage: Buffer.from('new page'),
         sidecarContent: 'new sidecar',
-        uncertain: () => assert.fail('No write was attempted'),
       });
 
       const failure = yield* save.pipe(Effect.provide(layer), Effect.flip);
 
+      assert.ok(failure instanceof SaveFailure);
       assert.strictEqual(failure.operation, 'stat');
       const otherContent = yield* fs.readFileString(other);
       assert.strictEqual(otherContent, 'do not overwrite');
@@ -313,11 +306,11 @@ it.effect('closes and removes a failed stage, keeping the close error', () =>
         currentPage: Buffer.from('old page'),
         nextPage: Buffer.from('new page'),
         sidecarContent: 'new sidecar',
-        uncertain: () => assert.fail('Stage failure must not be uncertain'),
       });
 
       const failure = yield* failureProgram.pipe(Effect.provide(layer), Effect.flip);
 
+      assert.ok(failure instanceof SaveFailure);
       assert.strictEqual(failure.operation, 'stage');
       assert.strictEqual(failure.cause, closeFailure);
       assert.deepStrictEqual(events, ['write', 'close', 'remove']);
@@ -338,18 +331,11 @@ it.effect('does not rewrite an unchanged page or retry a sidecar rename', () =>
       yield* fs.writeFileString(sidecar, 'old sidecar');
       const cause = new Error('sidecar rename failed');
 
-      const uncertain = ClaimsError.make({
-        message: 'save uncertain',
-        code: 'uncertain',
-      });
-
       const statPage = vi.fn<SaveFileOperations['lstat']>(fs.lstat);
 
       const renameFile = vi
         .fn<SaveFileOperations['rename']>()
         .mockReturnValue(Effect.fail(fileOperationError({ method: 'rename', cause })));
-
-      const reportUncertain = vi.fn<SaveInput['uncertain']>().mockReturnValue(uncertain);
 
       const layer = saveFilesForTest({
         fs,
@@ -366,17 +352,14 @@ it.effect('does not rewrite an unchanged page or retry a sidecar rename', () =>
         currentPage: Buffer.from('same page'),
         nextPage: Buffer.from('same page'),
         sidecarContent: 'new sidecar',
-        uncertain: reportUncertain,
       });
 
       const failure = yield* failureProgram.pipe(Effect.provide(layer), Effect.flip);
 
-      assert.strictEqual(failure.operation, 'commit');
-      assert.strictEqual(failure.cause, uncertain);
+      assert.strictEqual(failure._tag, 'ClaimSaveUncertain');
+      assert.strictEqual(failure.cause, cause);
       assert.deepStrictEqual(statPage.mock.calls, []);
       assert.deepStrictEqual(renameFile.mock.calls, [[join(root, '.page.json.unchanged.tmp'), sidecar]]);
-      assert.lengthOf(reportUncertain.mock.calls, 1);
-      assert.strictEqual(reportUncertain.mock.calls[0][0], cause);
       const pageContent = yield* fs.readFileString(markdown);
       assert.strictEqual(pageContent, 'same page');
       const sidecarContent = yield* fs.readFileString(sidecar);

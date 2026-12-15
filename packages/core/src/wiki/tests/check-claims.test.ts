@@ -1,9 +1,10 @@
 import { assert, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
-import { checkClaims } from '../application/CheckClaims.js';
+import { WikiRead, WikiReadLive } from '../application/WikiRead.js';
 import { ClaimReader } from '../domain/ports/ClaimReader.js';
 import { EvidenceSource } from '../domain/ports/EvidenceSource.js';
+import { PageCatalog } from '../domain/ports/PageCatalog.js';
 
 it.effect('checks a claim snapshot without a filesystem or a GitHub provider', () => {
   const version = 'sha256:old';
@@ -37,12 +38,19 @@ it.effect('checks a claim snapshot without a filesystem or a GitHub provider', (
   });
 
   return Effect.gen(function* () {
-    const report = yield* checkClaims(target);
+    const wiki = yield* WikiRead;
+    const report = yield* wiki.checkClaims(target);
     assert.deepStrictEqual(order, ['evidence', 'page']);
     assert.deepStrictEqual(report, {
       page: target.page,
       status: 'issues',
       issues: [{ code: 'page_changed' }, { code: 'evidence_changed', claimId: 'a', resource: stored.resource }],
     });
-  }).pipe(Effect.provide(Layer.merge(reader, evidence)));
+  }).pipe(
+    Effect.provide(
+      WikiReadLive.pipe(
+        Layer.provide(Layer.mergeAll(reader, evidence, Layer.succeed(PageCatalog, { discover: () => Effect.die('unexpected discovery') }))),
+      ),
+    ),
+  );
 });

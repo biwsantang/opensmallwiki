@@ -43,7 +43,7 @@ export default defineConfig({
           {
             patterns: [
               {
-                regex: '(^|/)(apps/cli|cli/src)/|^@opensmallwiki/cli(?:/|$)|^(@opensmallwiki/core/wiki/ports/claim-committer|@effect/platform-node/NodeChildProcessSpawner|yaml)(?:/|$)',
+                regex: '(^|/)(apps/cli|cli/src)/|^@opensmallwiki/cli(?:/|$)|^(@opensmallwiki/core$|@opensmallwiki/core/wiki/ports/(claim-committer|page-metadata-projector)|@effect/platform-node/NodeChildProcessSpawner|yaml)(?:/|$)',
                 message: 'Keep CLI providers out of the read-only Action.',
               },
             ],

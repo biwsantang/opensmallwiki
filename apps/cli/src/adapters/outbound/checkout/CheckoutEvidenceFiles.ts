@@ -7,6 +7,7 @@ import {
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { ClaimsError } from '@opensmallwiki/core/claims/error';
 import type { EvidenceAdapter } from './CheckoutEvidence.js';
 
 const isMissing = (cause: unknown) => cause instanceof Error && 'code' in cause && cause.code === 'ENOENT';
@@ -54,9 +55,9 @@ async function readEvidence(root: string, resource: string, previousVersion?: st
   });
 }
 
-export const createEvidenceAdapter = ({ error }: { error: (message: string) => Error }): EvidenceAdapter => ({
+export const evidenceAdapter: EvidenceAdapter = {
   parse: parseRepositoryEvidenceResource,
   parseLineVersion: (version) => Boolean(parseLineRangeVersion(version)),
-  error,
+  error: (message) => ClaimsError.make({ message, code: 'invalid' }),
   resolve: readEvidence,
-});
+};

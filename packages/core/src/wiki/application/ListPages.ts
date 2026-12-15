@@ -2,19 +2,23 @@ import { flatMap, map } from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import { isTruthy } from 'effect/Predicate';
 import { localeCompare } from 'effect/String';
-import { PageCatalog } from '../domain/ports/PageCatalog.js';
-import { showClaims } from './ShowClaims.js';
+import type { PageCatalog } from '../domain/ports/PageCatalog.js';
+import type { ClaimsPageTarget } from '../domain/model/ClaimTypes.js';
+import type { showClaims } from './ShowClaims.js';
 import type { WikiPageListing } from '../domain/model/WikiTypes.js';
 
-export const listPages = Effect.fn('listWiki')(function* ({ rootInput }: { rootInput: string }) {
-  const catalog = yield* PageCatalog;
+export const listPages = Effect.fn('WikiRead.listPages')(function* (
+  rootInput: string,
+  catalog: PageCatalog['Service'],
+  show: (target: ClaimsPageTarget) => ReturnType<typeof showClaims>,
+) {
   const { root, pages, issues } = yield* catalog.discover(rootInput);
 
   const results = yield* Effect.forEach(
     pages,
     (name) => {
       const page = `/openwiki/${name}`;
-      return Effect.match(showClaims({ root, page }), {
+      return Effect.match(show({ root, page }), {
         onSuccess: ({ sidecar }) => ({
           listing: {
             page,

@@ -14,9 +14,7 @@ export interface ActionReport {
   issues: ActionFinding[];
 }
 
-export interface ActionDependencies<CheckError, CheckServices = never> {
-  checkWiki(root: string): Effect<ActionReport, CheckError, CheckServices>;
-  formatCheckError?: (failure: CheckError) => string;
+export interface ActionDependencies {
   log(value: string): void;
   error(value: string): void;
   postComment: (options: CommentOptions) => Effect<'posted' | 'updated' | 'skipped', Error>;

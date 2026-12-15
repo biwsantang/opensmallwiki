@@ -49,6 +49,22 @@ packages at runtime.
 
 ## Effect boundaries and lint
 
+`WikiRead` is the application service for Wiki listing and for Wiki and Claims
+reads. `WikiReadLive` captures the catalog, claim reader, and evidence source
+from its app's layer. The Action and terminal call the same service; checkout
+providers implement ports without invoking Wiki use cases.
+
+`ClaimUpdates` is composed only in the CLI. Its method accepts a page target
+and decisions. The layer binds the committer, evidence source, metadata
+projector, and lazy package-version lookup. The writer reports
+`ClaimSaveUncertain` with the original cause, and terminal code renders the
+existing diagnostic and exit code.
+
+App layers merge peer providers and provide them to application layers.
+Providers remain visible via `Layer.provideMerge` only where host code also
+uses them. The CLI supplies its update, init, and Git providers on their
+respective command paths.
+
 Each app supplies Node implementations of Effect's `FileSystem`, `Path`, and
 `Digest` at startup. The Action composes its checkout catalog, claim reader,
 and evidence source alongside the runner's platform services. The CLI adds Wiki
@@ -90,12 +106,11 @@ types with assertions merely to satisfy lint would not validate the input.
 Similarly, preserving an original host failure can require carrying an opaque
 cause until the public reporting boundary.
 
-Direct Effect callers now receive tagged failures. The CLI dispatcher returns
-`CliCommandFailure` or `JsonParseFailure`; Claims readers and updates return
-`ClaimsOperationFailure`, and Wiki command adapters return
-`WikiOperationFailure`. The original failure remains available as `cause`.
-The lower-level Wiki operations keep their existing typed errors. CLI and
-Action reporting still use the underlying failures, including the CLI's
+Direct Effect callers receive tagged failures. The CLI dispatcher returns
+`CliCommandFailure` or `JsonParseFailure`; Wiki reads can fail with
+`PageCatalogFailure` or `ClaimReadFailure`. Claim updates distinguish
+validation, lookup, projection, and persistence failures. CLI and Action
+reporting use the underlying causes where applicable, including the CLI's
 distinct exit status for an uncertain save.
 
 `apps/action/src/adapters/outbound/github/PullRequestComments.ts` uses the bundled

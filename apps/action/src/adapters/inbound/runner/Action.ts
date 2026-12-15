@@ -1,5 +1,6 @@
 import { parseJsonText, serializeJsonText } from '@opensmallwiki/shared-utils/json';
 import { isRecord } from '@opensmallwiki/core/validation';
+import { WikiRead } from '@opensmallwiki/core/wiki/read';
 import { contains } from 'effect/Array';
 import { match as matchBoolean } from 'effect/Boolean';
 import * as Effect from 'effect/Effect';
@@ -103,7 +104,7 @@ const deliverComment = Effect.fn('deliverActionComment')(function* ({
   report: ActionReport;
   request?: typeof fetch;
   commentOn: string;
-  postComment: ActionDependencies<unknown>['postComment'];
+  postComment: ActionDependencies['postComment'];
 }) {
   const fs = yield* FileSystem.FileSystem;
 
@@ -160,14 +161,14 @@ const deliverComment = Effect.fn('deliverActionComment')(function* ({
   });
 });
 
-export const actionEffect = Effect.fn('runWikiAction')(function* <CheckError, CheckServices = never>({
+export const actionEffect = Effect.fn('runWikiAction')(function* ({
   env,
   config,
   deps,
 }: {
   env: NodeJS.ProcessEnv;
   config: ActionConfig;
-  deps: ActionDependencies<CheckError, CheckServices>;
+  deps: ActionDependencies;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
@@ -237,11 +238,12 @@ export const actionEffect = Effect.fn('runWikiAction')(function* <CheckError, Ch
         }),
     );
 
-    return yield* Effect.match(deps.checkWiki(checkedRoot), {
+    const wiki = yield* WikiRead;
+    return yield* Effect.match(wiki.checkWiki(checkedRoot), {
       onSuccess: (value): ActionReport => value,
-      onFailure: (error) =>
+      onFailure: ({ cause }) =>
         failedWikiReport({
-          formatMessage: () => (deps.formatCheckError ?? actionErrorMessage)(error),
+          formatMessage: () => actionErrorMessage(cause),
         }),
     });
   });

@@ -1,4 +1,3 @@
-import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layer as nodeFileSystem } from '@effect/platform-node/NodeFileSystem';
 import { layer as nodePath } from '@effect/platform-node/NodePath';
 import { assert, it } from '@effect/vitest';
@@ -14,22 +13,20 @@ import * as PlatformError from 'effect/PlatformError';
 import { hasProperty } from 'effect/Predicate';
 import * as Result from 'effect/Result';
 import * as String from 'effect/String';
-import { checkWiki, listPages } from '@opensmallwiki/core';
+import { WikiReadLive } from '@opensmallwiki/core/wiki/read';
 import { ClaimReader, ClaimReadFailure } from '@opensmallwiki/core/wiki/ports/claim-reader';
 import { EvidenceSource } from '@opensmallwiki/core/wiki/ports/evidence-source';
-import { listWikiProgram } from '../adapters/outbound/checkout/WikiPageQueries.js';
+import { wikiReadCommands } from '../adapters/inbound/terminal/WikiReadCommands.js';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
 import { fileInfo } from '../../../../tests/support/file-info.js';
-import { wikiPages } from '../infrastructure/CliLayer.js';
+import { cliLayer } from '../infrastructure/CliLayer.js';
 import { checkoutPageCatalog } from '../adapters/outbound/checkout/CheckoutPageCatalog.js';
 
-const checkWikiEffect = ({ rootInput }: { rootInput: string }) => checkWiki({ rootInput }).pipe(Effect.provide(checkoutPageCatalog));
-const listWikiEffect = ({ rootInput }: { rootInput: string }) => listPages({ rootInput }).pipe(Effect.provide(checkoutPageCatalog));
+const testReadLayer = WikiReadLive.pipe(Layer.provide(checkoutPageCatalog));
+const checkWikiEffect = ({ rootInput }: { rootInput: string }) => wikiReadCommands.checkAll(rootInput).pipe(Effect.provide(testReadLayer));
+const listWikiEffect = ({ rootInput }: { rootInput: string }) => wikiReadCommands.list(rootInput).pipe(Effect.provide(testReadLayer));
 
 const directoryOptions = { prefix: 'effect-wiki-' };
-const wikiTestPlatform = [nodeFileSystem, nodePath, layerDigest] as const;
-
-const wikiTestServices = Layer.merge(wikiPages, checkoutPageCatalog).pipe(Layer.provideMerge(Layer.mergeAll(...wikiTestPlatform)));
 const evidence = Layer.succeed(EvidenceSource, {
   supports: () => true,
   observe: ({ resource }) => Effect.succeed({ resource, version: 'updated' }),
@@ -132,15 +129,14 @@ it.effect('preserves underlying Node errors at the delivery boundary', () =>
   Effect.provide(
     Effect.gen(function* () {
       const { root } = yield* scopedTestDirectory(directoryOptions);
-      const failure = yield* Effect.flip(listWikiProgram({ root }));
-      assert.strictEqual(failure.operation, 'list');
+      const failure = yield* Effect.flip(wikiReadCommands.list(root));
       const error = failure.cause;
       assert.ok(error instanceof Error);
       assert.ok(hasProperty(error, 'code'));
       assert.strictEqual(error.code, 'ENOENT');
       assert.match(error.message, /ENOENT.*openwiki/u);
     }),
-    wikiTestServices,
+    cliLayer,
   ),
 );
 
@@ -184,7 +180,7 @@ it.effect('uses an injected page service and retains per-page errors', () =>
             }),
         });
 
-      const list = yield* Effect.provide(listWikiEffect({ rootInput: root }), reader(readError));
+      const list = yield* Effect.provide(listWikiEffect({ rootInput: root }), Layer.merge(reader(readError), evidence));
 
       assert.deepStrictEqual(list.pages, [
         { page: '/openwiki/a.md', sidecar: 'present', claims: 1 },

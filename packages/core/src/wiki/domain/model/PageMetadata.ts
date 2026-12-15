@@ -1,6 +1,5 @@
 import { append, every, filter, findFirst, forEach, isArray, map } from 'effect/Array';
 import { match as matchBoolean } from 'effect/Boolean';
-import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import { constVoid, pipe } from 'effect/Function';
 import { between } from 'effect/Number';
@@ -14,10 +13,6 @@ import { sha256Hex } from '../../../shared/sha256.js';
 import { isRecord, nonemptyText } from '../../../shared/validation.js';
 import { FrontmatterValidationError } from './ClaimsError.js';
 import type * as ClaimsTypes from './ClaimTypes.js';
-
-export class RepositoryResources extends Context.Service<RepositoryResources, ClaimsTypes.ResourceAdapter>()(
-  '@opensmallwiki/core/claims/metadata/RepositoryResources',
-) {}
 
 const daysByMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 

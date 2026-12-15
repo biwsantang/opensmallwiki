@@ -2,7 +2,6 @@ import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layer as nodeFileSystem } from '@effect/platform-node/NodeFileSystem';
 import { layer as nodePath } from '@effect/platform-node/NodePath';
 import { assert, it } from '@effect/vitest';
-import { layerWebCrypto } from 'effect/crypto/SecureRandom';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Layer from 'effect/Layer';
@@ -10,25 +9,23 @@ import * as PlatformError from 'effect/PlatformError';
 import { SchemaError } from 'effect/Schema';
 import { TestClock } from 'effect/testing';
 import { pathToFileURL } from 'node:url';
-import { claimsPageReader } from '../adapters/outbound/checkout/PageClaims.js';
+import { wikiReadCommands } from '../adapters/inbound/terminal/WikiReadCommands.js';
 import { EvidenceRepository } from '../adapters/outbound/checkout/CheckoutEvidence.js';
 import { isRecord } from '@opensmallwiki/core/validation';
-import { RepositoryResources } from '@opensmallwiki/core/wiki/page-metadata';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
-import { checkEffect, evidenceAdapter, showEffect } from '../adapters/outbound/checkout/CheckoutClaimReader.js';
+import { cliWriteLayer, wikiReadLayer } from '../infrastructure/CliLayer.js';
 import { ClaimReader } from '@opensmallwiki/core/wiki/ports/claim-reader';
-import { createClaimsOperations } from '../adapters/outbound/checkout/ClaimsOperations.js';
-import { checkoutClaimCommitter, SaveFiles } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
+import { updateCommand } from '../adapters/inbound/terminal/ClaimUpdateCommand.js';
+import { SaveFiles } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
 
-const updatePlatform = [nodeFileSystem, nodePath, layerWebCrypto, layerDigest] as const;
-
-const updateServices = checkoutClaimCommitter.pipe(Layer.provideMerge(Layer.mergeAll(...updatePlatform)));
+const updateServices = Layer.mergeAll(nodeFileSystem, nodePath, layerDigest);
+const update = (manifest: URL, root: string, decisions: unknown) =>
+  updateCommand(root, '/openwiki/a.md', decisions).pipe(Effect.provide(cliWriteLayer(manifest)));
 
 it('uses path-based Effect service identifiers', () => {
   assert.equal(SaveFiles.key, '@opensmallwiki/core/claims/save/SaveFiles');
   assert.equal(EvidenceRepository.key, '@opensmallwiki/core/evidence/evidence/EvidenceRepository');
   assert.equal(ClaimReader.key, '@opensmallwiki/core/wiki/domain/ports/ClaimReader');
-  assert.equal(RepositoryResources.key, '@opensmallwiki/core/claims/metadata/RepositoryResources');
 });
 
 it.effect('keeps platform errors typed until the Claims reader boundary', () =>
@@ -50,25 +47,13 @@ it.effect('keeps platform errors typed until the Claims reader boundary', () =>
 
       const target = { root: '/root', page: '/openwiki/a.md' };
 
-      const cases = [
-        [
-          showEffect(target).pipe(Effect.provideService(EvidenceRepository, evidenceAdapter), Effect.asVoid),
-          claimsPageReader.show(target.root, target.page).pipe(Effect.asVoid),
-        ],
-        [
-          checkEffect(target).pipe(Effect.provideService(EvidenceRepository, evidenceAdapter), Effect.asVoid),
-          claimsPageReader.check(target.root, target.page).pipe(Effect.asVoid),
-        ],
-      ] as const;
-
-      for (const [typedEffect, readerEffect] of cases) {
-        const internal = yield* Effect.flip(typedEffect.pipe(Effect.provideService(FileSystem.FileSystem, fs)));
-
-        const external = yield* Effect.flip(readerEffect.pipe(Effect.provideService(FileSystem.FileSystem, fs)));
-
-        assert.strictEqual(internal.cause, cause);
-        assert.strictEqual(external._tag, 'ClaimsOperationFailure');
-        assert.strictEqual(external.cause, cause);
+      for (const read of [
+        Effect.asVoid(wikiReadCommands.show(target.root, target.page)),
+        Effect.asVoid(wikiReadCommands.check(target.root, target.page)),
+      ]) {
+        const failure = yield* Effect.flip(read.pipe(Effect.provide(wikiReadLayer), Effect.provideService(FileSystem.FileSystem, fs)));
+        assert.strictEqual(failure._tag, 'ClaimReadFailure');
+        assert.strictEqual(failure.cause, cause);
       }
     }),
     Layer.merge(nodePath, layerDigest),
@@ -89,22 +74,18 @@ it.effect('preserves package loading failures before writing the Wiki', () =>
       yield* fs.writeFileString(page, '# Original\n');
       yield* fs.writeFileString(manifest, '{');
 
-      const invalidUrlFailure = yield* Effect.flip(
-        createClaimsOperations(new URL('https://example.com/package.json')).update(root, '/openwiki/a.md', {}),
-      );
+      const invalidUrlFailure = yield* Effect.flip(update(new URL('https://example.com/package.json'), root, {}));
 
-      assert.strictEqual(invalidUrlFailure.operation, 'update');
+      assert.strictEqual(invalidUrlFailure.source, 'service');
       const invalidUrl = invalidUrlFailure.cause;
       assert.ok(invalidUrl instanceof TypeError);
       assert.strictEqual(isRecord(invalidUrl) && invalidUrl.code, 'ERR_INVALID_URL_SCHEME');
-      const operations = createClaimsOperations(pathToFileURL(manifest));
-
-      const invalidJson = yield* Effect.flip(operations.update(root, '/openwiki/a.md', {}));
+      const invalidJson = yield* Effect.flip(update(pathToFileURL(manifest), root, {}));
 
       assert.ok(invalidJson.cause instanceof SchemaError);
       yield* fs.writeFileString(manifest, 'null');
 
-      const nullJsonFailure = yield* Effect.flip(operations.update(root, '/openwiki/a.md', {}));
+      const nullJsonFailure = yield* Effect.flip(update(pathToFileURL(manifest), root, {}));
 
       const nullJson = nullJsonFailure.cause;
       assert.ok(nullJson instanceof TypeError);
@@ -142,7 +123,7 @@ it.effect.each([
       yield* fs.writeFileString(join(wiki, 'a.md'), '# Original\n');
       yield* TestClock.setTime(1_767_225_600_123);
 
-      const result = yield* createClaimsOperations(pathToFileURL(manifest)).update(root, '/openwiki/a.md', {
+      const result = yield* update(pathToFileURL(manifest), root, {
         claims: [
           {
             statement: 'Claim',

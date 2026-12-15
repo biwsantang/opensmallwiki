@@ -3,23 +3,19 @@ import { assert, it } from '@effect/vitest';
 import { map } from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import { pipe } from 'effect/Function';
-import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import * as EffectString from 'effect/String';
 import { parse } from 'yaml';
 import { FrontmatterValidationError } from '@opensmallwiki/core/claims/error';
-import { RepositoryResources } from '@opensmallwiki/core/wiki/page-metadata';
-import { projectMetadata, projectMetadataEffect } from '../adapters/outbound/checkout/YamlPageMetadata.js';
+import { projectMetadata } from '../adapters/outbound/checkout/YamlPageMetadata.js';
+import type { ResourceAdapter } from '@opensmallwiki/core/wiki/page-metadata';
 
-const resources = Layer.succeed(
-  RepositoryResources,
-  RepositoryResources.of({
-    parse: (resource) => ({
-      path: EffectString.split(EffectString.slice(resource, 7), '#')[0],
-    }),
-    format: ({ path }) => `repo://${path}`,
+const resources: ResourceAdapter = {
+  parse: (resource) => ({
+    path: EffectString.split(EffectString.slice(resource, 7), '#')[0],
   }),
-);
+  format: ({ path }) => `repo://${path}`,
+};
 
 it.effect('projects unique file resources while retaining authored metadata', () =>
   Effect.gen(function* () {
@@ -28,20 +24,23 @@ it.effect('projects unique file resources while retaining authored metadata', ()
     );
 
     const output = yield* Effect.provide(
-      projectMetadata({
-        bytes: page,
-        page: '/openwiki/example.md',
-        claims: [
-          {
-            evidence: [{ resource: 'repo://src/a.js#L1-L2' }, { resource: 'repo://src/a.js#L5-L6' }],
+      projectMetadata(
+        {
+          bytes: page,
+          page: '/openwiki/example.md',
+          claims: [
+            {
+              evidence: [{ resource: 'repo://src/a.js#L1-L2' }, { resource: 'repo://src/a.js#L5-L6' }],
+            },
+          ],
+          event: {
+            by: 'opensmallwiki/0.1.0',
+            at: '2026-01-01T00:00:00Z',
           },
-        ],
-        event: {
-          by: 'opensmallwiki/0.1.0',
-          at: '2026-01-01T00:00:00Z',
         },
-      }),
-      Layer.merge(resources, layerDigest),
+        resources,
+      ),
+      layerDigest,
     );
 
     const text = output.toString('utf8');
@@ -67,21 +66,21 @@ it.effect('projects unique file resources while retaining authored metadata', ()
 
 it.effect('rejects malformed sources before resolving resources', () =>
   Effect.gen(function* () {
-    const unavailable = Layer.succeed(
-      RepositoryResources,
-      RepositoryResources.of({
-        parse: () => assert.fail('Resources must not be resolved'),
-        format: () => assert.fail('Resources must not be formatted'),
-      }),
-    );
+    const unavailable: ResourceAdapter = {
+      parse: () => assert.fail('Resources must not be resolved'),
+      format: () => assert.fail('Resources must not be formatted'),
+    };
 
     const failure = yield* pipe(
-      projectMetadata({
-        bytes: Buffer.from('---\nsources: null\nverified: null\n---\n# Body\n'),
-        page: '/openwiki/example.md',
-        claims: [{ evidence: [{ resource: 'repo://src/a.js' }] }],
-      }),
-      Effect.provide(Layer.merge(unavailable, layerDigest)),
+      projectMetadata(
+        {
+          bytes: Buffer.from('---\nsources: null\nverified: null\n---\n# Body\n'),
+          page: '/openwiki/example.md',
+          claims: [{ evidence: [{ resource: 'repo://src/a.js' }] }],
+        },
+        unavailable,
+      ),
+      Effect.provide(layerDigest),
       Effect.flip,
     );
 
@@ -102,21 +101,23 @@ it.effect('preserves the original resource failure before checking verified', ()
       },
     });
 
-    const failingResources = Layer.succeed(
-      RepositoryResources,
-      RepositoryResources.of({
-        parse: () => {
-          throw cause;
-        },
-        format: ({ path }) => `repo://${path}`,
-      }),
-    );
+    const failingResources: ResourceAdapter = {
+      parse: () => {
+        throw cause;
+      },
+      format: ({ path }) => `repo://${path}`,
+    };
 
     const failure = yield* pipe(
-      projectMetadataEffect(Buffer.from('---\nverified: null\n---\n# Body\n'), '/openwiki/example.md', [
-        { evidence: [{ resource: 'repo://src/a.js' }] },
-      ]),
-      Effect.provide(Layer.merge(failingResources, layerDigest)),
+      projectMetadata(
+        {
+          bytes: Buffer.from('---\nverified: null\n---\n# Body\n'),
+          page: '/openwiki/example.md',
+          claims: [{ evidence: [{ resource: 'repo://src/a.js' }] }],
+        },
+        failingResources,
+      ),
+      Effect.provide(layerDigest),
       Effect.flip,
     );
 

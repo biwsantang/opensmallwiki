@@ -1,15 +1,16 @@
-import { flatten, prepend } from 'effect/Array';
+import { flatten } from 'effect/Array';
 import { match as matchBoolean } from 'effect/Boolean';
 import * as Effect from 'effect/Effect';
-import * as Match from 'effect/Match';
 import * as Result from 'effect/Result';
-import { ClaimReader } from '../domain/ports/ClaimReader.js';
-import { EvidenceSource } from '../domain/ports/EvidenceSource.js';
+import type { ClaimReader } from '../domain/ports/ClaimReader.js';
+import type { EvidenceSource } from '../domain/ports/EvidenceSource.js';
 import type { ClaimsIssue, ClaimsPageTarget } from '../domain/model/ClaimTypes.js';
 import type { EvidenceClaim, EvidenceIssue } from '../domain/model/EvidenceTypes.js';
 
-export const checkEvidence = Effect.fn('checkEvidence')(function* ({ root, claims }: { root: string; claims: readonly EvidenceClaim[] }) {
-  const source = yield* EvidenceSource;
+export const checkEvidence = Effect.fn('checkEvidence')(function* (
+  { root, claims }: { root: string; claims: readonly EvidenceClaim[] },
+  source: EvidenceSource['Service'],
+) {
   const byClaim = yield* Effect.forEach(
     claims,
     (claim) =>
@@ -48,20 +49,18 @@ export const checkEvidence = Effect.fn('checkEvidence')(function* ({ root, claim
   return flatten(byClaim);
 });
 
-export const checkClaims = Effect.fn('checkClaims')(function* (target: ClaimsPageTarget) {
-  const reader = yield* ClaimReader;
+export const checkClaims = Effect.fn('WikiRead.checkClaims')(function* (
+  target: ClaimsPageTarget,
+  reader: ClaimReader['Service'],
+  source: EvidenceSource['Service'],
+) {
   const { root, sidecar, readPageVersion } = yield* reader.open(target);
+  if (sidecar === null) {
+    return { page: target.page, status: 'issues' as const, issues: [{ code: 'sidecar_missing' }] satisfies ClaimsIssue[] };
+  }
 
-  const issues: ClaimsIssue[] = yield* Match.value(sidecar).pipe(
-    Match.when(null, () => Effect.succeed([{ code: 'sidecar_missing' as const }])),
-    Match.orElse((current) =>
-      Effect.gen(function* () {
-        const evidenceIssues = yield* checkEvidence({ root, claims: current.claims });
-        const version = yield* readPageVersion;
-        return version === current.pageVersion ? evidenceIssues : prepend(evidenceIssues, { code: 'page_changed' as const });
-      }),
-    ),
-  );
-
-  return { page: target.page, status: issues.length === 0 ? 'ok' : 'issues', issues };
+  const evidenceIssues = yield* checkEvidence({ root, claims: sidecar.claims }, source);
+  const version = yield* readPageVersion;
+  const issues: ClaimsIssue[] = version === sidecar.pageVersion ? evidenceIssues : [{ code: 'page_changed' }, ...evidenceIssues];
+  return { page: target.page, status: issues.length === 0 ? ('ok' as const) : ('issues' as const), issues };
 });

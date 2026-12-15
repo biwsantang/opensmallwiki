@@ -1,15 +1,18 @@
 import { FrontmatterValidationError } from '@opensmallwiki/core/claims/error';
-import { MetadataIOError } from './ClaimsErrors.js';
+import { MetadataIOError, PageMetadataProjector } from '@opensmallwiki/core/wiki/ports/page-metadata-projector';
 import { objectRecordSchema } from '@opensmallwiki/core/validation';
-import { projectMetadataFields, RepositoryResources } from '@opensmallwiki/core/wiki/page-metadata';
+import { projectMetadataFields } from '@opensmallwiki/core/wiki/page-metadata';
+import { formatRepositoryEvidenceResource, parseRepositoryEvidenceResource } from '@opensmallwiki/core/wiki/checkout-format';
 import { decodeUtf8 } from '@opensmallwiki/shared-utils/utf8';
 import * as Effect from 'effect/Effect';
+import { Digest } from 'effect/crypto/Digest';
+import * as Layer from 'effect/Layer';
 import { flow } from 'effect/Function';
 import * as Result from 'effect/Result';
 import { decodeUnknownResult } from 'effect/Schema';
 import { slice } from 'effect/String';
 import { Document, isMap, parseDocument } from 'yaml';
-import type { MetadataClaim, MetadataProjection, Verification } from '@opensmallwiki/core/wiki/page-metadata';
+import type { MetadataProjection, ResourceAdapter } from '@opensmallwiki/core/wiki/page-metadata';
 
 const invalidMapping = () => FrontmatterValidationError.make({ message: 'Frontmatter must be a valid YAML mapping' });
 const decodeFrontmatterFields = flow(decodeUnknownResult(objectRecordSchema), Result.mapError(invalidMapping));
@@ -33,17 +36,23 @@ function readFrontmatter({ bytes }: { bytes: Uint8Array }) {
   });
 }
 
-export const projectMetadata = Effect.fn('projectMetadata')(function* ({ bytes, page, claims, event }: MetadataProjection) {
-  const resourcesAdapter = yield* RepositoryResources;
-  return yield* Effect.gen(function* () {
+export const projectMetadata = Effect.fn('projectMetadata')(
+  function* ({ bytes, page, claims, event }: MetadataProjection, resourcesAdapter: ResourceAdapter) {
     const frontmatter = yield* Effect.fromResult(readFrontmatter({ bytes }));
     yield* projectMetadataFields({ frontmatter, page, claims, event, resourcesAdapter });
     const { body, doc, hasFrontmatter } = frontmatter;
     return Buffer.from(`---\n${doc.toString({ lineWidth: 0 })}---\n${hasFrontmatter ? body : `\n${body}`}`);
-  }).pipe(Effect.catchDefect((cause) => MetadataIOError.make({ operation: 'project', cause })));
-});
+  },
+  Effect.catchDefect((cause) => MetadataIOError.make({ operation: 'project', cause })),
+);
 
-export const projectMetadataEffect = Effect.fn('projectMetadataEffect')(
-  (bytes: Uint8Array, page: string, claims: readonly MetadataClaim[], event?: Verification) =>
-    projectMetadata({ bytes, page, claims, event }),
+export const YamlPageMetadataLive = Layer.effect(
+  PageMetadataProjector,
+  Effect.gen(function* () {
+    const digest = yield* Digest;
+    const resources = { parse: parseRepositoryEvidenceResource, format: formatRepositoryEvidenceResource };
+    return PageMetadataProjector.of({
+      project: (input) => projectMetadata(input, resources).pipe(Effect.provideService(Digest, digest)),
+    });
+  }),
 );

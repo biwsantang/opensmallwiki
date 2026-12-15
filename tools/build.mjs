@@ -39,7 +39,7 @@ if (actionOutput === undefined) {
 }
 
 const cliOnlyInput =
-  /^(?:apps\/cli\/|packages\/core\/src\/wiki\/(?:application\/(?:ClaimDecisions|UpdateClaims)|domain\/(?:ports\/ClaimCommitter|model\/(?:PageMetadata|StarterWiki|WikiChange)))\.ts$)|(?:^|\/)node_modules\/(?:yaml\/|@effect\/platform-node(?:-shared)?\/.*ChildProcess)/u;
+  /^(?:apps\/cli\/|packages\/core\/src\/wiki\/(?:application\/(?:ClaimDecisions|ClaimUpdates|ports\/PageMetadataProjector)|domain\/(?:ports\/ClaimCommitter|model\/(?:PageMetadata|StarterWiki|WikiChange)))\.ts$)|(?:^|\/)node_modules\/(?:yaml\/|@effect\/platform-node(?:-shared)?\/.*ChildProcess)/u;
 const actionOutputs = new Set([actionOutput]);
 for (const path of actionOutputs) {
   const output = outputs[path];

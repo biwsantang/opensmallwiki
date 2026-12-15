@@ -8,13 +8,11 @@ import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Path from 'effect/Path';
 import { isPlatformError } from 'effect/PlatformError';
-import { SaveFailure } from './ClaimsErrors.js';
+import { SaveFailure } from './SaveFailure.js';
 import { ClaimsError } from '@opensmallwiki/core/claims/error';
 import { originalPlatformError } from '@opensmallwiki/shared-utils/platform-error';
-import { ClaimCommitter, ClaimCommitFailure } from '@opensmallwiki/core/wiki/ports/claim-committer';
-import { evidenceAdapter } from './CheckoutClaimReader.js';
-import { EvidenceRepository, safePathEffect } from './CheckoutEvidence.js';
-import { locationEffect, readSidecarEffect } from './CheckoutSidecar.js';
+import { ClaimCommitter, ClaimCommitFailure, ClaimSaveUncertain } from '@opensmallwiki/core/wiki/ports/claim-committer';
+import { checkoutPaths, readSidecar } from './CheckoutSidecar.js';
 import { serializeIndentedJsonText } from '@opensmallwiki/shared-utils/json';
 import { writeStagedFile } from './StagedFile.js';
 import type { ClaimUpdateTarget } from '@opensmallwiki/core/wiki/ports/claim-committer';
@@ -25,7 +23,6 @@ export interface SaveInput {
   currentPage: Buffer;
   nextPage: Buffer;
   sidecarContent: string;
-  uncertain: (error: unknown) => Error;
 }
 
 export interface SaveFileOperations extends Pick<FileSystem.FileSystem, 'open' | 'lstat' | 'remove' | 'rename'> {
@@ -49,15 +46,9 @@ const liveSaveFiles = Layer.effect(
   }),
 );
 
-const uncertainSave = ({ input, error }: { input: SaveInput; error: Parameters<typeof originalPlatformError>[0] }) =>
-  SaveFailure.make({
-    operation: 'commit',
-    cause: input.uncertain(originalPlatformError(error)),
-  });
+const uncertainSave = (cause: unknown) => ClaimSaveUncertain.make({ cause: originalPlatformError(cause) });
 
-export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput) {
-  const files = yield* SaveFiles;
-  const paths = yield* Path.Path;
+export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput, files: SaveFileOperations, paths: Path.Path) {
   const sidecarId = yield* files.uuid;
 
   const sidecarTemp = paths.join(paths.dirname(input.sidecar), `.${paths.basename(input.sidecar)}.${sidecarId}.tmp`);
@@ -102,13 +93,9 @@ export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput) {
       yield* file.writeAll(input.nextPage);
     });
 
-    const written = yield* overwrite.pipe(
-      Effect.exit,
-      Effect.scoped,
-      Effect.catchDefect((error) => uncertainSave({ input, error })),
-    );
+    const written = yield* overwrite.pipe(Effect.exit, Effect.scoped, Effect.catchDefect(uncertainSave));
 
-    yield* Effect.mapError(written, (error) => (isPlatformError(error) ? uncertainSave({ input, error }) : error));
+    yield* Effect.mapError(written, (error) => (isPlatformError(error) ? uncertainSave(error) : error));
   });
 
   const save = Effect.gen(function* () {
@@ -124,7 +111,7 @@ export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput) {
     yield* Effect.mapError(stage, ({ cause }) => SaveFailure.make({ operation: 'stage', cause }));
     const markdownChanged = Effect.sync(() => !input.nextPage.equals(input.currentPage));
     yield* Effect.when(writePage, markdownChanged);
-    yield* Effect.mapError(files.rename(sidecarTemp, input.sidecar), (error) => uncertainSave({ input, error }));
+    yield* Effect.mapError(files.rename(sidecarTemp, input.sidecar), uncertainSave);
     ownsSidecarTemp = false;
   });
 
@@ -134,41 +121,40 @@ export const saveEffect = Effect.fn('saveClaims')(function* (input: SaveInput) {
 export const checkoutClaimCommitter = Layer.effect(
   ClaimCommitter,
   Effect.gen(function* () {
-    const platform = yield* Effect.context<SaveFiles | Path.Path | FileSystem.FileSystem | EvidenceRepository>();
+    const files = yield* SaveFiles;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const { locate, safePath } = yield* checkoutPaths;
     const failure = (cause: unknown) => ClaimCommitFailure.make({ cause });
     return ClaimCommitter.of({
-      open: Effect.fnUntraced(
-        function* (target) {
-          const paths = yield* locationEffect(target);
-          const sidecar = yield* readSidecarEffect({ path: paths.sidecar });
-          return {
-            root: paths.root,
-            sidecar,
-            readPage: fs.readFile(paths.markdown).pipe(Effect.mapError(failure)),
-            commit: Effect.fnUntraced(
-              function* (input: Parameters<ClaimUpdateTarget['commit']>[0]) {
-                yield* fs.makeDirectory(path.dirname(paths.sidecar), { recursive: true });
-                yield* safePathEffect({ root: paths.root, parts: ['openwiki', '.claims', ...initNonEmpty(paths.parts)] });
-                const sidecarJson = yield* Effect.orDie(serializeIndentedJsonText(input.sidecar));
-                yield* saveEffect({
+      open: Effect.fnUntraced(function* (target) {
+        const paths = yield* locate(target);
+        const sidecar = yield* readSidecar(fs, paths.sidecar);
+        return {
+          root: paths.root,
+          sidecar,
+          readPage: fs.readFile(paths.markdown).pipe(Effect.mapError(failure)),
+          commit: Effect.fnUntraced(
+            function* (input: Parameters<ClaimUpdateTarget['commit']>[0]) {
+              yield* fs.makeDirectory(path.dirname(paths.sidecar), { recursive: true });
+              yield* safePath({ root: paths.root, parts: ['openwiki', '.claims', ...initNonEmpty(paths.parts)] });
+              const sidecarJson = yield* Effect.orDie(serializeIndentedJsonText(input.sidecar));
+              yield* saveEffect(
+                {
                   markdown: paths.markdown,
                   sidecar: paths.sidecar,
                   currentPage: Buffer.from(input.currentPage),
                   nextPage: Buffer.from(input.nextPage),
                   sidecarContent: `${sidecarJson}\n`,
-                  uncertain: input.uncertain,
-                });
-              },
-              Effect.provideContext(platform),
-              Effect.mapError(failure),
-            ),
-          };
-        },
-        Effect.provideContext(platform),
-        Effect.mapError(failure),
-      ),
+                },
+                files,
+                path,
+              );
+            },
+            Effect.mapError((error) => (error instanceof ClaimSaveUncertain ? error : failure(error))),
+          ),
+        };
+      }, Effect.mapError(failure)),
     });
   }),
-).pipe(Layer.provide(Layer.merge(liveSaveFiles, Layer.succeed(EvidenceRepository, evidenceAdapter))));
+).pipe(Layer.provide(liveSaveFiles));

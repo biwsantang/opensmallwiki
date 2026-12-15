@@ -2,7 +2,7 @@ import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layer as nodeFileSystem } from '@effect/platform-node/NodeFileSystem';
 import { layer as nodePath } from '@effect/platform-node/NodePath';
 import { assert, it } from '@effect/vitest';
-import { layerWebCrypto } from 'effect/crypto/SecureRandom';
+import { layerWebCrypto, SecureRandom } from 'effect/crypto/SecureRandom';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Layer from 'effect/Layer';
@@ -11,28 +11,63 @@ import * as Path from 'effect/Path';
 import * as PlatformError from 'effect/PlatformError';
 import * as Schema from 'effect/Schema';
 import * as EffectString from 'effect/String';
-import { pathToFileURL } from 'node:url';
 import { expect, test, vi } from 'vitest';
-import { ClaimsError, SidecarValidationError } from '@opensmallwiki/core/claims/error';
+import { ClaimsError, FrontmatterValidationError } from '@opensmallwiki/core/claims/error';
+import { ClaimUpdates, makeClaimUpdatesLive } from '@opensmallwiki/core';
+import { PageMetadataProjector } from '@opensmallwiki/core/wiki/ports/page-metadata-projector';
 import { errorMessage } from '@opensmallwiki/shared-utils/platform-error';
 import { EvidenceSource } from '@opensmallwiki/core/wiki/ports/evidence-source';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
 import { fileInfo } from '../../../../tests/support/file-info.js';
-import { updateEffect } from '../adapters/outbound/checkout/CheckoutClaimUpdate.js';
-import { checkEffect, evidenceAdapter, showEffect } from '../adapters/outbound/checkout/CheckoutClaimReader.js';
-import { applyDecisionsEffect } from '../../../../packages/core/src/wiki/application/ClaimDecisions.js';
+import { evidenceAdapter } from '../adapters/outbound/checkout/CheckoutEvidenceFiles.js';
+import { WikiRead, WikiReadLive } from '@opensmallwiki/core/wiki/read';
+import { PageCatalog } from '@opensmallwiki/core/wiki/catalog';
+import { ClaimReader } from '@opensmallwiki/core/wiki/ports/claim-reader';
+import { checkoutClaimReader } from '../adapters/outbound/checkout/CheckoutClaimReader.js';
+import { checkoutPaths } from '../adapters/outbound/checkout/CheckoutSidecar.js';
+import { applyDecisionsEffect as applyDecisions } from '../../../../packages/core/src/wiki/application/ClaimDecisions.js';
+import { checkEvidence } from '../../../../packages/core/src/wiki/application/CheckClaims.js';
 import { checkoutClaimCommitter } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
 import { EvidenceExternalError, unwrapEvidenceFailure } from '../adapters/outbound/checkout/EvidenceErrors.js';
 import {
   checkoutEvidenceSource,
-  evidenceIssuesEffect,
   EvidenceRepository,
   resolveEvidenceEffect,
-  safePathEffect,
   supportedEvidence,
 } from '../adapters/outbound/checkout/CheckoutEvidence.js';
-import type { UpdateAdapter } from '../adapters/outbound/checkout/CheckoutClaimUpdate.js';
 import type { Evidence, EvidenceAdapter } from '../adapters/outbound/checkout/CheckoutEvidence.js';
+
+const readLayer = WikiReadLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.effect(ClaimReader, checkoutClaimReader),
+      Layer.effect(EvidenceSource, checkoutEvidenceSource),
+      Layer.succeed(PageCatalog, { discover: () => Effect.die('unexpected discovery') }),
+    ),
+  ),
+);
+const checkEffect = (target: Parameters<WikiRead['Service']['checkClaims']>[0]) =>
+  Effect.flatMap(WikiRead, (wiki) => wiki.checkClaims(target)).pipe(Effect.provide(readLayer));
+const showEffect = (target: Parameters<WikiRead['Service']['showClaims']>[0]) =>
+  Effect.flatMap(WikiRead, (wiki) => wiki.showClaims(target)).pipe(Effect.provide(readLayer));
+
+const safePathEffect = (input: Parameters<Effect.Success<typeof checkoutPaths>['safePath']>[0]) =>
+  Effect.flatMap(checkoutPaths, ({ safePath }) => safePath(input));
+
+const applyDecisionsEffect = Effect.fnUntraced(function* (input: Parameters<typeof applyDecisions>[0]) {
+  const random = yield* SecureRandom;
+  return yield* applyDecisions(input, yield* EvidenceSource, random.uuidV4());
+});
+
+type ProjectMetadata = PageMetadataProjector['Service']['project'];
+const updateEffect = ({ root, page, decisions, project }: { root: string; page: string; decisions: unknown; project: ProjectMetadata }) =>
+  Effect.flatMap(ClaimUpdates, (claims) => claims.update({ target: { root, page }, decisions })).pipe(
+    Effect.provide(
+      makeClaimUpdatesLive(Effect.succeed('0.1.0')).pipe(
+        Layer.provide(Layer.merge(Layer.succeed(PageMetadataProjector, { project }), Layer.effect(EvidenceSource, checkoutEvidenceSource))),
+      ),
+    ),
+  );
 
 const directoryOptions = { prefix: 'effect-evidence-' };
 
@@ -320,11 +355,9 @@ it.effect('update validates before writes and returns saved summary', () =>
       const { root, fs, join } = yield* scopedTestDirectory(directoryOptions);
       const wiki = join(root, 'openwiki');
       const markdown = join(wiki, 'a.md');
-      const packageJson = join(root, 'package.json');
       yield* fs.makeDirectory(wiki);
       yield* fs.writeFileString(markdown, '# A\n');
       yield* fs.writeFileString(join(root, 'file'), 'source');
-      yield* fs.writeFileString(packageJson, '{"version":"0.1.0"}');
 
       const evidence: Evidence = { resource: 'repo://file', version: hash };
 
@@ -334,20 +367,14 @@ it.effect('update validates before writes and returns saved summary', () =>
       const updateLayer = Layer.merge(checkoutClaimCommitter, pageLayer);
       const provideUpdate = Effect.provide(updateLayer);
 
-      const projectMetadata = vi.fn<UpdateAdapter<never>['projectMetadata']>((current) => Effect.succeed(current));
-
-      const adapter: UpdateAdapter<never> = {
-        packageJsonUrl: pathToFileURL(packageJson),
-        projectMetadata,
-        uncertain: () => assert.fail('No save should have an uncertain outcome'),
-      };
+      const projectMetadata = vi.fn<ProjectMetadata>(({ bytes }) => Effect.succeed(bytes));
 
       const target = { root, page: '/openwiki/a.md' };
 
       const invalidProgram = updateEffect({
         ...target,
         decisions: { bad: [] },
-        adapter,
+        project: projectMetadata,
       });
 
       const invalid = yield* invalidProgram.pipe(provideUpdate, Effect.flip);
@@ -365,7 +392,7 @@ it.effect('update validates before writes and returns saved summary', () =>
             },
           ],
         },
-        adapter,
+        project: projectMetadata,
       });
 
       const duplicate = yield* duplicateProgram.pipe(provideUpdate, Effect.flip);
@@ -378,20 +405,17 @@ it.effect('update validates before writes and returns saved summary', () =>
       ]);
       expect(projectMetadata).not.toHaveBeenCalled();
 
-      const projectionFailure = SidecarValidationError.make({
+      const projectionFailure = FrontmatterValidationError.make({
         message: 'projection failed',
       });
 
       const failedProjectionProgram = updateEffect({
         ...target,
         decisions: {},
-        adapter: {
-          ...adapter,
-          projectMetadata: () => Effect.fail(projectionFailure),
-        },
+        project: () => Effect.fail(projectionFailure),
       });
 
-      const captureProjectionFailure = Effect.catchTag(failedProjectionProgram, 'SidecarValidationError', Effect.succeed);
+      const captureProjectionFailure = Effect.catchTag(failedProjectionProgram, 'FrontmatterValidationError', Effect.succeed);
 
       const failedProjection = yield* Effect.provide(captureProjectionFailure, updateLayer);
 
@@ -407,17 +431,17 @@ it.effect('update validates before writes and returns saved summary', () =>
           decisions: {
             claims: [{ statement: 'Fact', evidence: [{ resource: 'repo://file' }] }],
           },
-          adapter,
+          project: projectMetadata,
         }),
         updateLayer,
       );
 
-      expect(projectMetadata).toHaveBeenCalledExactlyOnceWith(
-        Buffer.from('# A\n'),
-        '/openwiki/a.md',
-        saved.result.sidecar.claims,
-        saved.result.sidecar.verification,
-      );
+      expect(projectMetadata).toHaveBeenCalledExactlyOnceWith({
+        bytes: Buffer.from('# A\n'),
+        page: '/openwiki/a.md',
+        claims: saved.result.sidecar.claims,
+        event: saved.result.sidecar.verification,
+      });
       assert.deepStrictEqual(saved.summary.added, [saved.result.sidecar.claims[0].id]);
 
       const sidecarContent = yield* fs.readFileString(join(wiki, '.claims', 'a.json'));
@@ -437,17 +461,11 @@ it.effect('rejects invalid decision shapes before looking up the page', () => {
 
   return Effect.provide(
     Effect.gen(function* () {
-      const adapter: UpdateAdapter<never> = {
-        packageJsonUrl: pathToFileURL('/repo/package.json'),
-        projectMetadata: () => assert.fail('Metadata must not be projected'),
-        uncertain: () => assert.fail('Save must not be attempted'),
-      };
-
       const invalidProgram = updateEffect({
         root: '/repo',
         page: '/openwiki/missing.md',
         decisions: { claims: 'invalid' },
-        adapter,
+        project: () => assert.fail('Metadata must not be projected'),
       });
 
       const invalid = yield* Effect.flip(invalidProgram);
@@ -548,7 +566,9 @@ it.effect('classifies unsupported, changed and unresolved evidence in order', ()
         },
       ];
 
-      const issues = yield* evidenceIssuesEffect({ root, claims }).pipe(Effect.provide(layer));
+      const issues = yield* Effect.flatMap(checkoutEvidenceSource, (source) => checkEvidence({ root, claims }, source)).pipe(
+        Effect.provide(layer),
+      );
 
       assert.deepStrictEqual(resolve.mock.calls, [
         [root, 'repo://current', hash],
