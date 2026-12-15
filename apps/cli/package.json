@@ -1,0 +1,12 @@
+{
+  "name": "@opensmallwiki/cli",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@opensmallwiki/core": "*",
+    "@opensmallwiki/shared-utils": "*",
+    "effect": "4.2.1",
+    "yaml": "2.9.0"
+  }
+}

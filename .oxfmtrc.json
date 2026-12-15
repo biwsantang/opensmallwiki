@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "semi": true,
+  "singleQuote": true,
+  "tabWidth": 2,
+  "printWidth": 80,
+  "overrides": [
+    {
+      "files": ["**/*.ts"],
+      "options": { "printWidth": 140, "objectWrap": "preserve" }
+    }
+  ],
+  "ignorePatterns": ["packages/core/src/vendor/**", "tests/fixtures/**", "dist/**"]
+}

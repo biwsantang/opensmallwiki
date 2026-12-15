@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/evilmartians/lefthook/v2.3.2/schema.json
+no_auto_install: true
+assert_lefthook_installed: true
+
+pre-commit:
+  jobs:
+    - name: staged-quality
+      run: bash tools/git-hooks.sh staged-quality
+    - name: staged-secrets
+      run: bash tools/git-hooks.sh staged-secrets
+
+pre-push:
+  jobs:
+    - name: outgoing-secrets
+      run: bash tools/git-hooks.sh outgoing-secrets
+      use_stdin: true
+    - name: verify
+      run: npm run verify && npm run effect:diagnostics

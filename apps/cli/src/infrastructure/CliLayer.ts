@@ -1,0 +1,35 @@
+import { layer as nodeChildProcess } from '@effect/platform-node/NodeChildProcessSpawner';
+import { layerDigest } from '@effect/platform-node/NodeCrypto';
+import { layer as nodeFileSystem } from '@effect/platform-node/NodeFileSystem';
+import { layer as nodePath } from '@effect/platform-node/NodePath';
+import { makeClaimUpdatesLive } from '@opensmallwiki/core';
+import { ClaimReader } from '@opensmallwiki/core/wiki/ports/claim-reader';
+import { EvidenceSource } from '@opensmallwiki/core/wiki/ports/evidence-source';
+import { WikiReadLive } from '@opensmallwiki/core/wiki/read';
+import { layerWebCrypto } from 'effect/crypto/SecureRandom';
+import * as Effect from 'effect/Effect';
+import * as Layer from 'effect/Layer';
+import { checkoutClaimCommitter } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
+import { checkoutPageCatalog } from '../adapters/outbound/checkout/CheckoutPageCatalog.js';
+import { checkoutClaimReader } from '../adapters/outbound/checkout/CheckoutClaimReader.js';
+import { CheckoutEvidenceFilesLive } from '../adapters/outbound/checkout/CheckoutEvidenceFiles.js';
+import { checkoutEvidenceSource } from '../adapters/outbound/checkout/CheckoutEvidence.js';
+import { YamlPageMetadataLive } from '../adapters/outbound/checkout/YamlPageMetadata.js';
+import { bindClaimVersion } from './CliConfig.js';
+
+export const cliPlatform = Layer.merge(nodeFileSystem, nodePath);
+
+const evidenceSource = Layer.effect(EvidenceSource, checkoutEvidenceSource).pipe(Layer.provide(CheckoutEvidenceFilesLive));
+
+export const wikiReadLayer = WikiReadLive.pipe(
+  Layer.provide(Layer.mergeAll(checkoutPageCatalog, Layer.effect(ClaimReader, checkoutClaimReader), evidenceSource)),
+);
+export const cliReadLayer = wikiReadLayer.pipe(Layer.provide(layerDigest));
+export const cliWriteLayer = (packageJsonUrl: URL) =>
+  Layer.unwrap(Effect.map(bindClaimVersion(packageJsonUrl), ({ readVersion }) => makeClaimUpdatesLive(readVersion))).pipe(
+    Layer.provide(Layer.mergeAll(checkoutClaimCommitter, evidenceSource, YamlPageMetadataLive)),
+    Layer.provide(layerWebCrypto),
+    Layer.provide(layerDigest),
+  );
+export const cliInitLayer = layerWebCrypto;
+export const cliGitLayer = nodeChildProcess;

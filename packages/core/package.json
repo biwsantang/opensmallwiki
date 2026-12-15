@@ -1,0 +1,26 @@
+{
+  "name": "@opensmallwiki/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./claims/error": "./src/wiki/domain/model/ClaimsError.ts",
+    "./wiki": "./src/wiki/read.ts",
+    "./wiki/read": "./src/wiki/read.ts",
+    "./wiki/change": "./src/wiki/domain/model/WikiChange.ts",
+    "./wiki/catalog": "./src/wiki/catalog.ts",
+    "./wiki/checkout-format": "./src/wiki/checkout-format.ts",
+    "./wiki/ports/claim-reader": "./src/wiki/domain/ports/ClaimReader.ts",
+    "./wiki/starter": "./src/wiki/domain/model/StarterWiki.ts",
+    "./wiki/page-metadata": "./src/wiki/page-metadata.ts",
+    "./wiki/ports/page-metadata-projector": "./src/wiki/application/ports/PageMetadataProjector.ts",
+    "./wiki/ports/claim-committer": "./src/wiki/domain/ports/ClaimCommitter.ts",
+    "./wiki/ports/evidence-source": "./src/wiki/domain/ports/EvidenceSource.ts",
+    "./wiki/errors": "./src/wiki/domain/model/WikiError.ts",
+    "./sha256": "./src/shared/sha256.ts",
+    "./validation": "./src/shared/validation.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1"
+  }
+}
