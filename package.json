@@ -1,6 +1,7 @@
 {
-  "name": "opensmallwiki",
+  "name": "opensmallwiki-repo",
   "version": "0.1.0",
+  "private": true,
   "description": "Model-free per-page Wiki Claims CLI and read-only checker",
   "license": "MIT",
   "type": "module",
@@ -10,30 +11,12 @@
     "type": "git",
     "url": "https://github.com/biwsantang/opensmallwiki.git"
   },
-  "publishConfig": {
-    "registry": "https://registry.npmjs.org",
-    "access": "public"
-  },
-  "files": [
-    "apps/action/src/",
-    "!apps/action/src/tests/",
-    "apps/cli/src/",
-    "!apps/cli/src/tests/",
-    "packages/core/src/",
-    "!packages/core/src/**/tests/",
-    "packages/shared-utils/src/",
-    "!packages/shared-utils/src/tests/",
-    "dist/",
-    "docs/",
-    "action.yml"
-  ],
   "engines": {
     "node": ">=22.19"
   },
-  "bin": {
-    "opensmallwiki": "./dist/cli.js"
-  },
   "scripts": {
+    "pack:cli": "node tools/pack-cli.mjs",
+    "version:packages": "changeset version && npm version \"$(node -p 'require(\"./packages/npm-cli/package.json\").version')\" --allow-same-version --no-git-tag-version --ignore-scripts --workspaces=false && npm install --package-lock-only --ignore-scripts",
     "hooks:install": "bash tools/git-hooks.sh install",
     "prepare": "effect-tsgo patch --oxlint",
     "build": "node tools/build.mjs",
@@ -51,6 +34,7 @@
     "knip": "knip"
   },
   "devDependencies": {
+    "@changesets/cli": "3.2.0",
     "@effect/language-service": "0.87.5",
     "@effect/platform-node": "4.2.1",
     "@effect/tsgo": "0.76.2",
