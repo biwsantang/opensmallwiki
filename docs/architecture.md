@@ -49,34 +49,40 @@ packages at runtime.
 
 ## Effect boundaries and lint
 
-`WikiRead` is the application service for Wiki listing and for Wiki and Claims
-reads. `WikiReadLive` captures the catalog, claim reader, and evidence source
-from its app's layer. The Action and terminal call the same service; checkout
-providers implement ports without invoking Wiki use cases.
+`WikiReadService.ts` owns listing, showing, and checking. Its layer captures
+the catalog, claim reader, and evidence source from the host layer. Both hosts
+call it through the existing `WikiRead` export. Reads and updates share the
+evidence scan in `EvidenceChecks.ts`.
 
-`ClaimUpdates` is composed only in the CLI. Its method accepts a page target
+`ClaimUpdateService.ts` is composed only in the CLI through the existing
+`ClaimUpdates` export. Its method accepts a page target
 and decisions. The layer binds the committer, evidence source, metadata
 projector, and lazy package-version lookup. The writer reports
 `ClaimSaveUncertain` with the original cause, and terminal code renders the
-existing diagnostic and exit code.
+existing diagnostic and exit code. The checkout committer unwraps its private
+save failures before returning the ordinary port failure. Metadata policy
+returns ordered edits; the CLI applies them to the original YAML document.
 
 App layers merge peer providers and provide them to application layers.
 Providers remain visible via `Layer.provideMerge` only where host code also
-uses them. The CLI supplies its update, init, and Git providers on their
-respective command paths.
+uses them. The CLI composition root selects the command and its providers
+together, after loading startup config and parsing the arguments. It validates
+the update input stream before acquiring the write layer.
 
 The Action's startup passes runner settings as data. `ActionLayer.ts` supplies
 `WikiRead`, PR comment delivery, and runner output; the runner gets those
 capabilities from Effect. Runner output writes directly to the process streams
 so the JSON report and GitHub workflow commands keep their existing format.
 
-Each app supplies Node implementations of Effect's `FileSystem`, `Path`, and
-`Digest` at startup. The Action composes its checkout catalog, claim reader,
+Each app supplies Node implementations of Effect's `FileSystem` and `Path`.
+The Action composes its checkout catalog, claim reader,
 and evidence source alongside the runner's platform services. The CLI adds Wiki
-read adapters for list and whole-Wiki check, the commit and random providers
+read adapters for list, show, and check, the commit and random providers
 for update, the random provider for init, and the process spawner for changes.
-Digest remains Node-backed, preserving SHA-256 page versions, projected source
-IDs, and Action comment markers.
+Digest remains Node-backed and is supplied to CLI read and update branches
+and to the Action, preserving SHA-256 page versions, projected source IDs,
+and Action comment markers. The CLI evidence adapter also uses the bound
+filesystem and path services to read evidence and ignore rules.
 
 The CLI parses its project-specific command and flag syntax in one pass. That
 pass preserves the distinction between a bare boolean flag and one followed by

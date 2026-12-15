@@ -2,7 +2,7 @@ import { some } from 'effect/Array';
 import { isTruthy } from 'effect/Predicate';
 import * as Result from 'effect/Result';
 import { includes, slice, split, toLowerCase } from 'effect/String';
-import { ClaimsError } from './ClaimsError.js';
+import { ClaimsError } from '../errors.js';
 import type { Evidence } from './EvidenceTypes.js';
 
 const evidencePattern = /^repo-file-v1:sha256:[a-f0-9]{64}$/u;

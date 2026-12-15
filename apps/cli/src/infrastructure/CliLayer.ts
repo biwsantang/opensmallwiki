@@ -12,25 +12,24 @@ import * as Layer from 'effect/Layer';
 import { checkoutClaimCommitter } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
 import { checkoutPageCatalog } from '../adapters/outbound/checkout/CheckoutPageCatalog.js';
 import { checkoutClaimReader } from '../adapters/outbound/checkout/CheckoutClaimReader.js';
-import { evidenceAdapter } from '../adapters/outbound/checkout/CheckoutEvidenceFiles.js';
-import { checkoutEvidenceSource, EvidenceRepository } from '../adapters/outbound/checkout/CheckoutEvidence.js';
+import { CheckoutEvidenceFilesLive } from '../adapters/outbound/checkout/CheckoutEvidenceFiles.js';
+import { checkoutEvidenceSource } from '../adapters/outbound/checkout/CheckoutEvidence.js';
 import { YamlPageMetadataLive } from '../adapters/outbound/checkout/YamlPageMetadata.js';
 import { bindClaimVersion } from './CliConfig.js';
 
-const platform = Layer.mergeAll(nodeFileSystem, nodePath, layerDigest);
+export const cliPlatform = Layer.merge(nodeFileSystem, nodePath);
 
-const evidenceSource = Layer.effect(EvidenceSource, checkoutEvidenceSource).pipe(
-  Layer.provide(Layer.succeed(EvidenceRepository, evidenceAdapter)),
-);
+const evidenceSource = Layer.effect(EvidenceSource, checkoutEvidenceSource).pipe(Layer.provide(CheckoutEvidenceFilesLive));
 
 export const wikiReadLayer = WikiReadLive.pipe(
   Layer.provide(Layer.mergeAll(checkoutPageCatalog, Layer.effect(ClaimReader, checkoutClaimReader), evidenceSource)),
 );
-export const cliLayer = wikiReadLayer.pipe(Layer.provideMerge(platform));
+export const cliReadLayer = wikiReadLayer.pipe(Layer.provide(layerDigest));
 export const cliWriteLayer = (packageJsonUrl: URL) =>
   Layer.unwrap(Effect.map(bindClaimVersion(packageJsonUrl), ({ readVersion }) => makeClaimUpdatesLive(readVersion))).pipe(
     Layer.provide(Layer.mergeAll(checkoutClaimCommitter, evidenceSource, YamlPageMetadataLive)),
     Layer.provide(layerWebCrypto),
+    Layer.provide(layerDigest),
   );
 export const cliInitLayer = layerWebCrypto;
 export const cliGitLayer = nodeChildProcess;

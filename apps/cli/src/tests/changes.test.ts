@@ -39,8 +39,7 @@ it.effect('preserves the original ignore-loader failure', () =>
         readWikiChanges({
           root,
           baseline: 'HEAD',
-          // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Verify a foreign non-Error rejection is returned unchanged.
-          loadIgnore: () => Promise.reject(cause),
+          loadIgnore: () => Effect.fail(cause),
         }),
       );
 
@@ -58,7 +57,7 @@ it.effect.each([
   { name: 'multiline', revision: 'HEAD\n' },
 ])('rejects a $name revision before reading the repository', ({ revision }) =>
   Effect.gen(function* () {
-    const loadIgnore = vi.fn<() => Promise<WikiIgnore>>();
+    const loadIgnore = vi.fn<() => Effect.Effect<WikiIgnore>>();
 
     const realPath = vi.fn<(path: string) => Effect.Effect<string>>(Effect.succeed);
 
@@ -85,7 +84,7 @@ it.effect.each([
 
 it.effect('resolves the root through the provided filesystem before starting Git', () =>
   Effect.gen(function* () {
-    const loadIgnore = vi.fn<() => Promise<WikiIgnore>>();
+    const loadIgnore = vi.fn<() => Effect.Effect<WikiIgnore>>();
 
     const notFound = PlatformError.systemError({
       _tag: 'NotFound',

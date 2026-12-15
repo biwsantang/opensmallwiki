@@ -8,6 +8,7 @@ import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Match from 'effect/Match';
 import * as Option from 'effect/Option';
+import * as Path from 'effect/Path';
 import { isNotUndefined } from 'effect/Predicate';
 import { make } from 'effect/process/ChildProcess';
 import { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner';
@@ -160,14 +161,14 @@ const parseTrackedChanges = ({
   });
 };
 
-export const readWikiChanges = Effect.fn('changes')(function* ({
+export const readWikiChanges = Effect.fn('changes')(function* <E>({
   root: rootInput,
   baseline,
   loadIgnore,
 }: {
   root: string;
   baseline: string;
-  loadIgnore: (root: string) => Promise<WikiIgnore>;
+  loadIgnore: (root: string) => Effect.Effect<WikiIgnore, E>;
 }) {
   yield* Effect.succeed(baseline).pipe(
     Effect.filterOrFail(
@@ -197,10 +198,7 @@ export const readWikiChanges = Effect.fn('changes')(function* ({
 
   const shallow = yield* Effect.map(git({ root, args: ['rev-parse', '--is-shallow-repository'] }), (value) => trim(value) === 'true');
 
-  const ignore = yield* Effect.tryPromise({
-    try: () => loadIgnore(root),
-    catch: (cause) => ChangesExternalError.make({ operation: 'ignore', cause }),
-  });
+  const ignore = yield* Effect.mapError(loadIgnore(root), (cause) => ChangesExternalError.make({ operation: 'ignore', cause }));
 
   const diffs = [
     { scope: 'committed', args: [commit, 'HEAD'] },
@@ -244,12 +242,16 @@ export const readWikiChanges = Effect.fn('changes')(function* ({
   };
 });
 
-export const changes = ({ root, baseline }: { root: string; baseline: string }) =>
-  readWikiChanges({ root, baseline, loadIgnore: loadWikiIgnore }).pipe(
-    Effect.mapError((error) =>
-      WikiOperationFailure.make({
-        operation: 'changes',
-        cause: originalPlatformError(error instanceof ChangesExternalError ? error.cause : error),
-      }),
-    ),
-  );
+export const changes = Effect.fnUntraced(
+  function* ({ root, baseline }: { root: string; baseline: string }) {
+    const fs = yield* FileSystem.FileSystem;
+    const paths = yield* Path.Path;
+    return yield* readWikiChanges({ root, baseline, loadIgnore: (base) => loadWikiIgnore(base, fs, paths) });
+  },
+  Effect.mapError((error) =>
+    WikiOperationFailure.make({
+      operation: 'changes',
+      cause: originalPlatformError(error instanceof ChangesExternalError ? error.cause : error),
+    }),
+  ),
+);

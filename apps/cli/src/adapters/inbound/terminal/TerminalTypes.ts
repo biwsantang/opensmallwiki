@@ -1,7 +1,3 @@
-import type { CliCommandFailure } from './TerminalErrors.js';
-import type { Effect } from 'effect/Effect';
-import type { Json } from 'effect/Schema';
-
 export type Command = 'init' | 'list' | 'show' | 'update' | 'check' | 'changes';
 
 export type CliArguments = readonly string[];
@@ -95,16 +91,11 @@ export interface CommandExecution {
 
 export type StdinIterator = Pick<AsyncIterator<Uint8Array, void>, 'next' | 'return'>;
 
-export interface CliServices<CommandError = CliCommandFailure['cause'], Services = never> {
-  cwd: string;
-  stdin: AsyncIterable<Uint8Array, void>;
-  init(path: string): Effect<InitResult, CommandError, Services>;
-  changes(root: string, since: string): Effect<ChangesResult, CommandError, Services>;
-  list(root: string): Effect<ListResult, CommandError, Services>;
-  show(root: string, page: string): Effect<ShowResult, CommandError, Services>;
-  check(root: string, page: string): Effect<CheckResult, CommandError, Services>;
-  checkAll(root: string): Effect<CheckResult, CommandError, Services>;
-  update(root: string, page: string, input: Json): Effect<{ result: { page: string }; summary: Summary }, CommandError, Services>;
+export type ParsedCommand = Extract<Parsed, { kind: 'command' }>;
+
+export interface CommandOutcome {
+  output: CommandResult;
+  summary?: Summary;
 }
 
 export interface CliOutputWriter<Version> {

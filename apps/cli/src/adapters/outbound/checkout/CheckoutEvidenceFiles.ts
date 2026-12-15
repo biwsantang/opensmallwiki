@@ -5,59 +5,84 @@ import {
   parseWikiIgnore,
 } from '@opensmallwiki/core/wiki/checkout-format';
 import { createHash } from 'node:crypto';
-import { lstat, readFile, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { ClaimsError } from '@opensmallwiki/core/claims/error';
-import type { EvidenceAdapter } from './CheckoutEvidence.js';
+import { nullIfNotFound, originalPlatformError } from '@opensmallwiki/shared-utils/platform-error';
+import * as Effect from 'effect/Effect';
+import * as FileSystem from 'effect/FileSystem';
+import * as Layer from 'effect/Layer';
+import * as Path from 'effect/Path';
+import { EvidenceRepository } from './CheckoutEvidence.js';
+import { EvidenceExternalError } from './EvidenceErrors.js';
+import type { PlatformError } from 'effect/PlatformError';
 
-const isMissing = (cause: unknown) => cause instanceof Error && 'code' in cause && cause.code === 'ENOENT';
+export const loadWikiIgnore = (root: string, fs: FileSystem.FileSystem, paths: Path.Path) =>
+  Effect.map(nullIfNotFound(fs.readFile(paths.join(root, '.openwikiignore'))), (bytes) =>
+    parseWikiIgnore(bytes === null ? '' : Buffer.from(bytes).toString('utf8')),
+  );
 
-export async function loadWikiIgnore(root: string) {
-  try {
-    return parseWikiIgnore(await readFile(join(root, '.openwikiignore'), 'utf8'));
-  } catch (cause) {
-    if (isMissing(cause)) return parseWikiIgnore('');
-    throw cause;
-  }
+const externalFailure = (cause: unknown) => EvidenceExternalError.make({ cause });
+
+function evidenceReadFailure(reference: string, failure: unknown) {
+  const cause = originalPlatformError(failure);
+  if (cause instanceof Error && !('code' in cause)) return externalFailure(cause);
+  return externalFailure(
+    new Error(`Unable to read evidence ${reference}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause }),
+  );
 }
 
-async function readEvidence(root: string, resource: string, previousVersion?: string) {
-  const ignore = await loadWikiIgnore(root);
-  const reference = parseRepositoryEvidenceResource(resource);
-  if (ignore.ignores(reference.path)) {
-    throw new Error(`Evidence path is excluded by .openwikiignore: ${reference.path}`);
-  }
-
-  const candidate = resolve(root, reference.path);
-  const relativePath = relative(root, candidate);
-  if (relativePath === '..' || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
-    throw new Error(`Evidence path escapes the repository: ${reference.path}`);
-  }
-  let source: string;
-  try {
-    const metadata = await lstat(candidate);
-    if (metadata.isSymbolicLink()) throw new Error(`Evidence cannot reference a symbolic link: ${reference.path}`);
-    if (!metadata.isFile()) return null;
-    const physical = await realpath(candidate);
-    if (physical !== candidate) throw new Error(`Evidence path traverses a symbolic link or filesystem alias: ${reference.path}`);
-    source = await readFile(physical, 'utf8');
-  } catch (cause) {
-    if (isMissing(cause)) return null;
-    if (cause instanceof Error && !('code' in cause)) throw cause;
-    throw new Error(`Unable to read evidence ${reference.path}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
-  }
-
-  return observeRepositoryEvidence({
-    ...reference,
-    source,
-    previousVersion,
-    hash: (text) => createHash('sha256').update(text).digest('hex'),
-  });
-}
-
-export const evidenceAdapter: EvidenceAdapter = {
+export const evidenceFormat = {
   parse: parseRepositoryEvidenceResource,
-  parseLineVersion: (version) => Boolean(parseLineRangeVersion(version)),
-  error: (message) => ClaimsError.make({ message, code: 'invalid' }),
-  resolve: readEvidence,
+  parseLineVersion: (version: string) => Boolean(parseLineRangeVersion(version)),
+  error: (message: string) => ClaimsError.make({ message, code: 'invalid' }),
 };
+
+export const CheckoutEvidenceFilesLive = Layer.effect(
+  EvidenceRepository,
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const paths = yield* Path.Path;
+
+    const resolve: EvidenceRepository['Service']['resolve'] = Effect.fnUntraced(function* (root, resource, previousVersion) {
+      const ignore = yield* loadWikiIgnore(root, fs, paths).pipe(
+        Effect.mapError((failure) => externalFailure(originalPlatformError(failure))),
+      );
+      const reference = yield* Effect.try({ try: () => parseRepositoryEvidenceResource(resource), catch: externalFailure });
+      if (ignore.ignores(reference.path)) {
+        return yield* externalFailure(new Error(`Evidence path is excluded by .openwikiignore: ${reference.path}`));
+      }
+
+      const candidate = paths.resolve(root, reference.path);
+      const relative = paths.relative(root, candidate);
+      if (relative === '..' || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative)) {
+        return yield* externalFailure(new Error(`Evidence path escapes the repository: ${reference.path}`));
+      }
+
+      const read = <A>(operation: Effect.Effect<A, PlatformError>) =>
+        nullIfNotFound(operation).pipe(Effect.mapError((failure) => evidenceReadFailure(reference.path, failure)));
+      const metadata = yield* read(fs.lstat(candidate));
+      if (metadata?.type === 'SymbolicLink') {
+        return yield* externalFailure(new Error(`Evidence cannot reference a symbolic link: ${reference.path}`));
+      }
+      if (metadata?.type !== 'File') return null;
+      const physical = yield* read(fs.realPath(candidate));
+      if (physical === null) return null;
+      if (physical !== candidate) {
+        return yield* externalFailure(new Error(`Evidence path traverses a symbolic link or filesystem alias: ${reference.path}`));
+      }
+      const bytes = yield* read(fs.readFile(physical));
+      if (bytes === null) return null;
+      return yield* Effect.try({
+        try: () =>
+          observeRepositoryEvidence({
+            ...reference,
+            source: Buffer.from(bytes).toString('utf8'),
+            previousVersion,
+            hash: (text) => createHash('sha256').update(text).digest('hex'),
+          }),
+        catch: externalFailure,
+      });
+    });
+
+    return EvidenceRepository.of({ ...evidenceFormat, resolve });
+  }),
+);

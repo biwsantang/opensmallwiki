@@ -3,7 +3,7 @@ import { layerWebCrypto as digestLayer } from 'effect/crypto/Digest';
 import { layerWebCrypto as randomLayer } from 'effect/crypto/SecureRandom';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
-import { ClaimUpdates, makeClaimUpdatesLive } from '../application/ClaimUpdates.js';
+import { ClaimUpdates, makeClaimUpdatesLive } from '../../index.js';
 import { PageMetadataProjector } from '../application/ports/PageMetadataProjector.js';
 import { ClaimCommitter, ClaimSaveUncertain } from '../domain/ports/ClaimCommitter.js';
 import { EvidenceSource } from '../domain/ports/EvidenceSource.js';

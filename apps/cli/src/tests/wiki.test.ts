@@ -13,18 +13,19 @@ import * as PlatformError from 'effect/PlatformError';
 import { hasProperty } from 'effect/Predicate';
 import * as Result from 'effect/Result';
 import * as String from 'effect/String';
-import { WikiReadLive } from '@opensmallwiki/core/wiki/read';
+import { WikiRead, WikiReadLive } from '@opensmallwiki/core/wiki/read';
 import { ClaimReader, ClaimReadFailure } from '@opensmallwiki/core/wiki/ports/claim-reader';
 import { EvidenceSource } from '@opensmallwiki/core/wiki/ports/evidence-source';
-import { wikiReadCommands } from '../adapters/inbound/terminal/WikiReadCommands.js';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
 import { fileInfo } from '../../../../tests/support/file-info.js';
-import { cliLayer } from '../infrastructure/CliLayer.js';
+import { cliPlatform, cliReadLayer } from '../infrastructure/CliLayer.js';
 import { checkoutPageCatalog } from '../adapters/outbound/checkout/CheckoutPageCatalog.js';
 
 const testReadLayer = WikiReadLive.pipe(Layer.provide(checkoutPageCatalog));
-const checkWikiEffect = ({ rootInput }: { rootInput: string }) => wikiReadCommands.checkAll(rootInput).pipe(Effect.provide(testReadLayer));
-const listWikiEffect = ({ rootInput }: { rootInput: string }) => wikiReadCommands.list(rootInput).pipe(Effect.provide(testReadLayer));
+const checkWikiEffect = ({ rootInput }: { rootInput: string }) =>
+  Effect.flatMap(WikiRead, (wiki) => wiki.checkWiki(rootInput)).pipe(Effect.provide(testReadLayer));
+const listWikiEffect = ({ rootInput }: { rootInput: string }) =>
+  Effect.flatMap(WikiRead, (wiki) => wiki.listPages(rootInput)).pipe(Effect.provide(testReadLayer));
 
 const directoryOptions = { prefix: 'effect-wiki-' };
 const evidence = Layer.succeed(EvidenceSource, {
@@ -129,14 +130,15 @@ it.effect('preserves underlying Node errors at the delivery boundary', () =>
   Effect.provide(
     Effect.gen(function* () {
       const { root } = yield* scopedTestDirectory(directoryOptions);
-      const failure = yield* Effect.flip(wikiReadCommands.list(root));
+      const wiki = yield* WikiRead;
+      const failure = yield* Effect.flip(wiki.listPages(root));
       const error = failure.cause;
       assert.ok(error instanceof Error);
       assert.ok(hasProperty(error, 'code'));
       assert.strictEqual(error.code, 'ENOENT');
       assert.match(error.message, /ENOENT.*openwiki/u);
     }),
-    cliLayer,
+    cliReadLayer.pipe(Layer.provideMerge(cliPlatform)),
   ),
 );
 

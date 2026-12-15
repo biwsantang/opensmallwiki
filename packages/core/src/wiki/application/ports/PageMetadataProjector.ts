@@ -1,8 +1,16 @@
 import * as Context from 'effect/Context';
 import { Literal, TaggedError, Unknown } from 'effect/Schema';
 import type { Effect } from 'effect/Effect';
-import type { FrontmatterValidationError } from '../../domain/model/ClaimsError.js';
-import type { MetadataProjection } from '../../domain/model/ClaimTypes.js';
+import type { FrontmatterValidationError } from '../../domain/model/FrontmatterValidationError.js';
+import type { Verification } from '../../domain/model/ClaimTypes.js';
+import type { MetadataClaim } from '../../domain/model/PageMetadata.js';
+
+export interface MetadataProjection {
+  bytes: Uint8Array;
+  page: string;
+  claims: readonly MetadataClaim[];
+  event?: Verification;
+}
 
 export class MetadataIOError extends TaggedError<MetadataIOError, { readonly brand: unique symbol }>()('MetadataIOError', {
   operation: Literal('project'),

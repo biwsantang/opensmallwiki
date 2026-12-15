@@ -9,7 +9,8 @@ import { ClaimCommitter } from '../domain/ports/ClaimCommitter.js';
 import { EvidenceSource } from '../domain/ports/EvidenceSource.js';
 import { applyDecisionsEffect, validateDecisionsEffect } from './ClaimDecisions.js';
 import { PageMetadataProjector } from './ports/PageMetadataProjector.js';
-import type { ClaimsError, FrontmatterValidationError } from '../domain/model/ClaimsError.js';
+import type { ClaimsError } from '../domain/errors.js';
+import type { FrontmatterValidationError } from '../domain/model/FrontmatterValidationError.js';
 import type { ClaimsPageTarget, Sidecar } from '../domain/model/ClaimTypes.js';
 import type { ClaimCommitFailure, ClaimSaveUncertain } from '../domain/ports/ClaimCommitter.js';
 import type { EvidenceObservationFailure } from '../domain/ports/EvidenceSource.js';
@@ -38,15 +39,17 @@ type UpdateFailure =
   | MetadataIOError
   | ClaimVersionFailure;
 
-interface ClaimUpdatesShape {
+interface ClaimUpdateServiceShape {
   readonly update: (input: UpdateInput) => Effect.Effect<UpdateResult, UpdateFailure>;
 }
 
-export class ClaimUpdates extends Context.Service<ClaimUpdates, ClaimUpdatesShape>()('@opensmallwiki/core/wiki/application/ClaimUpdates') {}
+export class ClaimUpdateService extends Context.Service<ClaimUpdateService, ClaimUpdateServiceShape>()(
+  '@opensmallwiki/core/wiki/application/ClaimUpdates',
+) {}
 
-export const makeClaimUpdatesLive = (readVersion: Effect.Effect<unknown, ClaimVersionFailure>) =>
+export const makeClaimUpdateServiceLive = (readVersion: Effect.Effect<unknown, ClaimVersionFailure>) =>
   Layer.effect(
-    ClaimUpdates,
+    ClaimUpdateService,
     Effect.gen(function* () {
       const committer = yield* ClaimCommitter;
       const evidence = yield* EvidenceSource;
@@ -55,7 +58,7 @@ export const makeClaimUpdatesLive = (readVersion: Effect.Effect<unknown, ClaimVe
       const metadata = yield* PageMetadataProjector;
       const newId = random.uuidV4();
 
-      const update: ClaimUpdatesShape['update'] = Effect.fn('ClaimUpdates.update')(function* ({ target, decisions }) {
+      const update: ClaimUpdateServiceShape['update'] = Effect.fn('ClaimUpdates.update')(function* ({ target, decisions }) {
         const validated = yield* validateDecisionsEffect(decisions);
         const page = yield* committer.open(target);
         const { claims, summary } = yield* applyDecisionsEffect(
@@ -80,6 +83,6 @@ export const makeClaimUpdatesLive = (readVersion: Effect.Effect<unknown, ClaimVe
         return { result: { page: target.page, sidecar }, summary };
       });
 
-      return ClaimUpdates.of({ update });
+      return ClaimUpdateService.of({ update });
     }),
   );

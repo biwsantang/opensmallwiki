@@ -1,7 +1,6 @@
 import { append, every, filter, findFirst, forEach, isArray, map } from 'effect/Array';
-import { match as matchBoolean } from 'effect/Boolean';
 import * as Effect from 'effect/Effect';
-import { constVoid, pipe } from 'effect/Function';
+import { pipe } from 'effect/Function';
 import { between } from 'effect/Number';
 import * as Option from 'effect/Option';
 import { compose, isNotNullish, isString } from 'effect/Predicate';
@@ -9,10 +8,24 @@ import { has, toEntries } from 'effect/Record';
 import * as Result from 'effect/Result';
 import { is, Literals, makeFilter, String as StringSchema } from 'effect/Schema';
 import { localeCompare, replace, replaceAll, slice, split, startsWith, toUpperCase, trim } from 'effect/String';
-import { sha256Hex } from '../../../shared/sha256.js';
 import { isRecord, nonemptyText } from '../../../shared/validation.js';
-import { FrontmatterValidationError } from './ClaimsError.js';
-import type * as ClaimsTypes from './ClaimTypes.js';
+import { FrontmatterValidationError } from './FrontmatterValidationError.js';
+import type { Verification } from './ClaimTypes.js';
+
+export interface MetadataClaim {
+  evidence: readonly { resource: string }[];
+}
+
+export interface ResourceAdapter {
+  parse(resource: string): { path: string };
+  format(resource: { path: string }): string;
+}
+
+type Fields = Readonly<Record<string, unknown>>;
+
+type MetadataEdit =
+  | { readonly key: 'type' | 'title' | 'openwiki_generated' | 'sources' | 'verified'; readonly value: string | boolean | readonly object[] }
+  | { readonly key: 'sources' | 'verified'; readonly value?: never };
 
 const daysByMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
@@ -51,30 +64,25 @@ const authoredFieldValidators = {
   stale_after: isoDate,
 };
 
-function projectPageIdentity({ body, doc, fields, page }: ClaimsTypes.Frontmatter & { page: string }) {
+function projectPageIdentity({ body, fields, page }: { body: string; fields: Fields; page: string }): MetadataEdit[] {
   const derivedType = !nonemptyText(fields.type);
+  const edits: MetadataEdit[] = [];
 
-  matchBoolean(derivedType, {
-    onFalse: constVoid,
-    onTrue: () => {
-      doc.set('type', 'Reference');
-      doc.set('openwiki_generated', true);
-    },
-  });
+  if (derivedType) {
+    edits.push({ key: 'type', value: 'Reference' }, { key: 'openwiki_generated', value: true });
+  }
 
-  matchBoolean((derivedType && !has(fields, 'title')) || (has(fields, 'title') && !nonemptyText(fields.title)), {
-    onFalse: constVoid,
-    onTrue: () => {
-      const heading = /^#\s+(.+?)\s*$/mu.exec(body)?.[1];
-      const basename = replace(split(page, '/').at(-1) ?? '', /\.md$/iu, '');
-      const name = trim(replaceAll(basename, /[-_]+/gu, ' '));
-      const fallbackTitle = toUpperCase(slice(name, 0, 1)) + slice(name, 1);
-      doc.set('title', heading ?? fallbackTitle);
-    },
-  });
+  if ((derivedType && !has(fields, 'title')) || (has(fields, 'title') && !nonemptyText(fields.title))) {
+    const heading = /^#\s+(.+?)\s*$/mu.exec(body)?.[1];
+    const basename = replace(split(page, '/').at(-1) ?? '', /\.md$/iu, '');
+    const name = trim(replaceAll(basename, /[-_]+/gu, ' '));
+    const fallbackTitle = toUpperCase(slice(name, 0, 1)) + slice(name, 1);
+    edits.push({ key: 'title', value: heading ?? fallbackTitle });
+  }
+  return edits;
 }
 
-function validateAuthoredFields({ fields }: Pick<ClaimsTypes.Frontmatter, 'fields'>) {
+function validateAuthoredFields(fields: Fields) {
   return Option.match(
     findFirst(toEntries(authoredFieldValidators), ([key, valid]) => has(fields, key) && !valid(fields[key])),
     {
@@ -89,25 +97,20 @@ function validateAuthoredFields({ fields }: Pick<ClaimsTypes.Frontmatter, 'field
   );
 }
 
-function setProjectedList({
-  doc,
-  key,
-  items,
-}: Pick<ClaimsTypes.Frontmatter, 'doc'> & {
-  key: 'sources' | 'verified';
-  items: readonly object[];
-}) {
-  return items.length > 0 ? doc.set(key, items) : doc.delete(key);
+function projectedList(key: 'sources' | 'verified', items: readonly object[]): MetadataEdit {
+  return items.length > 0 ? { key, value: items } : { key };
 }
 
-const projectSources = Effect.fn('projectWikiSources')(function* ({
-  doc,
+const projectSources = Effect.fnUntraced(function* ({
   fields,
   claims,
   resourcesAdapter,
-}: Pick<ClaimsTypes.Frontmatter, 'doc' | 'fields'> & {
-  claims: readonly ClaimsTypes.MetadataClaim[];
-  resourcesAdapter: ClaimsTypes.ResourceAdapter;
+  hash,
+}: {
+  fields: Fields;
+  claims: readonly MetadataClaim[];
+  resourcesAdapter: ResourceAdapter;
+  hash: (resource: string) => Effect.Effect<string>;
 }) {
   const authored = fields.sources;
   yield* Effect.filterOrFail(
@@ -141,27 +144,17 @@ const projectSources = Effect.fn('projectWikiSources')(function* ({
   const projected = yield* Effect.forEach(
     filter([...references].sort(localeCompare), (resource) => !retainedResources.has(resource)),
     (resource) =>
-      Effect.map(sha256Hex({ value: resource }), (digest) => ({
+      Effect.map(hash(resource), (digest) => ({
         id: `openwiki-source-${slice(digest, 0, 24)}`,
         resource,
       })),
     { concurrency: 1 },
   );
 
-  setProjectedList({
-    doc,
-    key: 'sources',
-    items: [...retainedSources, ...projected],
-  });
+  return projectedList('sources', [...retainedSources, ...projected]);
 });
 
-function projectVerification({
-  doc,
-  fields,
-  event,
-}: Pick<ClaimsTypes.Frontmatter, 'doc' | 'fields'> & {
-  event: ClaimsTypes.Verification | undefined;
-}) {
+function projectVerification(fields: Fields, event: Verification | undefined) {
   const verified = has(fields, 'verified') ? fields.verified : [];
   const authoredEvents = isArray(verified) ? verified : [verified];
   return Result.succeed(filter(authoredEvents, eventValid)).pipe(
@@ -172,14 +165,10 @@ function projectVerification({
           message: 'Cannot safely preserve malformed verified frontmatter',
         }),
     ),
-    Result.tap((validEvents) => {
+    Result.map((validEvents) => {
       const retainedEvents = filter(validEvents, (item) => !/^(?:openwiki|opensmallwiki)\//u.test(item.by));
 
-      setProjectedList({
-        doc,
-        key: 'verified',
-        items: isNotNullish(event) ? append(retainedEvents, event) : retainedEvents,
-      });
+      return projectedList('verified', isNotNullish(event) ? append(retainedEvents, event) : retainedEvents);
     }),
   );
 }
@@ -188,23 +177,26 @@ function projectVerification({
 // https://github.com/langchain-ai/openwiki/blob/b7027e3299c666e426cf218b3412a05767f702b6/src/okf/claim-sources.ts#L38
 // https://github.com/langchain-ai/openwiki/blob/b7027e3299c666e426cf218b3412a05767f702b6/src/okf/claims-verification.ts#L35
 // https://github.com/langchain-ai/openwiki/blob/b7027e3299c666e426cf218b3412a05767f702b6/src/okf/frontmatter.ts#L118
-export const projectMetadataFields = Effect.fn('projectMetadataFields')(function* ({
-  frontmatter,
+export const projectMetadataFields = Effect.fnUntraced(function* ({
+  body,
+  fields,
   page,
   claims,
   event,
   resourcesAdapter,
-}: Omit<ClaimsTypes.MetadataProjection, 'bytes'> & {
-  frontmatter: ClaimsTypes.Frontmatter;
-  resourcesAdapter: ClaimsTypes.ResourceAdapter;
+  hash,
+}: {
+  body: string;
+  fields: Fields;
+  page: string;
+  claims: readonly MetadataClaim[];
+  event?: Verification;
+  resourcesAdapter: ResourceAdapter;
+  hash: (resource: string) => Effect.Effect<string>;
 }) {
-  projectPageIdentity({ ...frontmatter, page });
-  yield* Effect.fromResult(validateAuthoredFields(frontmatter));
-  yield* projectSources({
-    ...frontmatter,
-    claims,
-    resourcesAdapter,
-  });
-  yield* Effect.fromResult(projectVerification({ ...frontmatter, event }));
+  const identity = projectPageIdentity({ body, fields, page });
+  yield* Effect.fromResult(validateAuthoredFields(fields));
+  const sources = yield* projectSources({ fields, claims, resourcesAdapter, hash });
+  const verification = yield* Effect.fromResult(projectVerification(fields, event));
+  return [...identity, sources, verification];
 });
-export type { MetadataClaim, MetadataProjection, ResourceAdapter, Verification, StoredClaim } from './ClaimTypes.js';

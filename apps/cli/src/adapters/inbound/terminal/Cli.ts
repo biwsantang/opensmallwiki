@@ -12,7 +12,6 @@ import type { CliArgumentError } from './TerminalErrors.js';
 import type * as CliTypes from './TerminalTypes.js';
 import type { JsonParseFailure } from '@opensmallwiki/shared-utils';
 
-export type { CliServices } from './TerminalTypes.js';
 export { parseArguments } from './Arguments.js';
 export { formatOutput } from './TerminalOutput.js';
 
@@ -82,7 +81,7 @@ const functionMethods: {
 
 const iteratorDone = (result: IteratorResult<Uint8Array, void>): result is IteratorReturnResult<void> => isTruthy(result.done);
 
-const readUpdateInput = Effect.fn('readWikiUpdateStdin')(function* ({ stdin }: Pick<CliTypes.CliServices<never>, 'stdin'>) {
+const readUpdateInput = Effect.fn('readWikiUpdateStdin')(function* (stdin: AsyncIterable<Uint8Array, void>) {
   const { iterator, next } = yield* Effect.try({
     try: () => {
       const input: CliTypes.StdinIterator = stdin[Symbol.asyncIterator]();
@@ -138,69 +137,10 @@ const readUpdateInput = Effect.fn('readWikiUpdateStdin')(function* ({ stdin }: P
   });
 });
 
-const dispatchCommand = Effect.fn('dispatchWikiCommand')(function* <E, R>({
-  parsed,
-  services,
-  mapServiceFailure,
-}: {
-  parsed: Extract<CliTypes.Parsed, { kind: 'command' }>;
-  services: CliTypes.CliServices<E, R>;
-  mapServiceFailure?: (error: E) => CliCommandFailure;
-}) {
-  const { command, opts, positional } = parsed;
-  const root = opts['--root'] ?? services.cwd;
-  const page = opts['--page'] ?? '';
+export const readUpdateDecisions = (stdin: AsyncIterable<Uint8Array, void>) =>
+  Effect.flatMap(readUpdateInput(stdin), (input) => decodeJsonEffect({ input }));
 
-  const serviceFailure = mapServiceFailure ?? ((cause: E) => CliCommandFailure.make({ source: 'service', cause }));
-
-  const dispatched: {
-    output: CliTypes.CommandResult;
-    summary?: CliTypes.Summary;
-  } = yield* Match.value(command).pipe(
-    Match.when('init', (kind) =>
-      Effect.mapBoth(services.init(positional[0] ?? '.'), {
-        onFailure: serviceFailure,
-        onSuccess: (value) => ({ output: { command: kind, value } }),
-      }),
-    ),
-    Match.when('changes', (kind) =>
-      Effect.mapBoth(services.changes(root, opts['--since'] ?? ''), {
-        onFailure: serviceFailure,
-        onSuccess: (value) => ({ output: { command: kind, value } }),
-      }),
-    ),
-    Match.when('list', (kind) =>
-      Effect.mapBoth(services.list(root), {
-        onFailure: serviceFailure,
-        onSuccess: (value) => ({ output: { command: kind, value } }),
-      }),
-    ),
-    Match.when('show', (kind) =>
-      Effect.mapBoth(services.show(root, page), {
-        onFailure: serviceFailure,
-        onSuccess: (value) => ({ output: { command: kind, value } }),
-      }),
-    ),
-    Match.when('check', (kind) =>
-      Effect.mapBoth(isTruthy(opts['--all']) ? services.checkAll(root) : services.check(root, page), {
-        onFailure: serviceFailure,
-        onSuccess: (value) => ({ output: { command: kind, value } }),
-      }),
-    ),
-    Match.when('update', (kind) =>
-      Effect.gen(function* () {
-        const input = yield* readUpdateInput(services);
-        const decisions = yield* decodeJsonEffect({ input });
-
-        const { result: value, summary } = yield* services.update(root, page, decisions).pipe(Effect.mapError(serviceFailure));
-
-        return { output: { command: kind, value }, summary };
-      }),
-    ),
-    Match.exhaustive,
-  );
-
-  const { output, summary } = dispatched;
+export function commandExecution({ output, summary }: CliTypes.CommandOutcome): CliTypes.CommandExecution {
   const result = output.value;
 
   const exitCode =
@@ -210,30 +150,18 @@ const dispatchCommand = Effect.fn('dispatchWikiCommand')(function* <E, R>({
       : 0;
 
   return { result, output, summary, exitCode };
-});
+}
 
-export const executeCommand = Effect.fn('executeWikiCommand')(function* ({
-  parsed,
-  services,
-}: {
-  parsed: Extract<CliTypes.Parsed, { kind: 'command' }>;
-  services: CliTypes.CliServices;
-}) {
-  return yield* dispatchCommand({ parsed, services });
-});
-
-export const cliEffect = Effect.fn('runWikiCli')(function* <Version, R, E>({
+export const cliEffect = Effect.fn('runWikiCli')(function* <Version, R>({
   argv,
   version,
-  services,
+  execute,
   output,
-  mapServiceFailure,
 }: {
   argv: CliTypes.CliArguments;
   version: Version;
-  services: CliTypes.CliServices<NoInfer<E>, R>;
+  execute: (command: CliTypes.ParsedCommand) => Effect.Effect<CliTypes.CommandOutcome, CliCommandFailure | JsonParseFailure, R>;
   output: CliTypes.CliOutputWriter<Version>;
-  mapServiceFailure?: (error: E) => CliCommandFailure;
 }) {
   const jsonMode = contains(argv, '--json');
 
@@ -252,19 +180,7 @@ export const cliEffect = Effect.fn('runWikiCli')(function* <Version, R, E>({
             return 0 as const;
           }),
         command: (command) =>
-          Effect.flatMap(
-            dispatchCommand({
-              parsed: command,
-              services,
-              mapServiceFailure,
-            }),
-            (execution) =>
-              writeCommandResult({
-                execution,
-                jsonMode,
-                output,
-              }),
-          ),
+          Effect.flatMap(execute(command), (outcome) => writeCommandResult({ execution: commandExecution(outcome), jsonMode, output })),
       }),
     );
   });

@@ -5,9 +5,77 @@ import * as Effect from 'effect/Effect';
 import { toEntries } from 'effect/Record';
 import { encodeEffect, fromJsonString, Unknown } from 'effect/Schema';
 import { vi } from 'vitest';
-import { CliInputLimitError } from '../adapters/inbound/terminal/TerminalErrors.js';
-import { cliEffect, executeCommand, formatOutput, parseArguments } from '../adapters/inbound/terminal/Cli.js';
-import type { CliServices } from '../adapters/inbound/terminal/Cli.js';
+import { CliCommandFailure, CliInputLimitError } from '../adapters/inbound/terminal/TerminalErrors.js';
+import {
+  cliEffect as runTerminal,
+  commandExecution,
+  formatOutput,
+  parseArguments,
+  readUpdateDecisions,
+} from '../adapters/inbound/terminal/Cli.js';
+import type { CliOutputWriter, CommandOutcome, CommandResult, ParsedCommand, Summary } from '../adapters/inbound/terminal/TerminalTypes.js';
+import type { JsonParseFailure } from '@opensmallwiki/shared-utils';
+import type { Json } from 'effect/Schema';
+
+type Value<C extends CommandResult['command']> = Extract<CommandResult, { command: C }>['value'];
+interface CliServices<E> {
+  cwd: string;
+  stdin: AsyncIterable<Uint8Array, void>;
+  init(path: string): Effect.Effect<Value<'init'>, E>;
+  changes(root: string, since: string): Effect.Effect<Value<'changes'>, E>;
+  list(root: string): Effect.Effect<Value<'list'>, E>;
+  show(root: string, page: string): Effect.Effect<Value<'show'>, E>;
+  check(root: string, page: string): Effect.Effect<Value<'check'>, E>;
+  checkAll(root: string): Effect.Effect<Value<'check'>, E>;
+  update(root: string, page: string, input: Json): Effect.Effect<{ result: Value<'update'>; summary: Summary }, E>;
+}
+
+const fixtureOutcome = Effect.fnUntraced(function* <E>({
+  parsed,
+  services,
+}: {
+  parsed: ParsedCommand;
+  services: CliServices<E>;
+}): Effect.fn.Return<CommandOutcome, CliCommandFailure | JsonParseFailure> {
+  const { command, opts, positional } = parsed;
+  const root = opts['--root'] ?? services.cwd;
+  const page = opts['--page'] ?? '';
+  const failed = (cause: unknown) => CliCommandFailure.make({ source: 'service', cause });
+  switch (command) {
+    case 'init':
+      return { output: { command, value: yield* Effect.mapError(services.init(positional[0] ?? '.'), failed) } };
+    case 'changes':
+      return { output: { command, value: yield* Effect.mapError(services.changes(root, opts['--since'] ?? ''), failed) } };
+    case 'list':
+      return { output: { command, value: yield* Effect.mapError(services.list(root), failed) } };
+    case 'show':
+      return { output: { command, value: yield* Effect.mapError(services.show(root, page), failed) } };
+    case 'check':
+      return {
+        output: { command, value: yield* Effect.mapError(opts['--all'] ? services.checkAll(root) : services.check(root, page), failed) },
+      };
+    case 'update': {
+      const decisions = yield* readUpdateDecisions(services.stdin);
+      const { result: value, summary } = yield* Effect.mapError(services.update(root, page, decisions), failed);
+      return { output: { command, value }, summary };
+    }
+  }
+});
+
+const executeCommand = <E>(input: { parsed: ParsedCommand; services: CliServices<E> }) =>
+  Effect.map(fixtureOutcome(input), commandExecution);
+
+const cliEffect = <Version, E>({
+  argv,
+  version,
+  services,
+  output,
+}: {
+  argv: readonly string[];
+  version: Version;
+  services: CliServices<E>;
+  output: CliOutputWriter<Version>;
+}) => runTerminal({ argv, version, output, execute: (parsed) => fixtureOutcome({ parsed, services }) });
 
 const defaultServices = {
   cwd: '.',
@@ -416,7 +484,7 @@ it.effect('executes update from stdin and preserves text and issue status', () =
     assert.strictEqual(actual._tag, 'CliCommandFailure');
     assert.strictEqual(actual.cause, failure);
 
-    const heterogeneous = {
+    const heterogeneous: CliServices<{ _tag: 'InitFailure' } | { _tag: 'ListFailure' }> = {
       ...services,
       init: () => Effect.fail({ _tag: 'InitFailure' as const }),
       list: () => Effect.fail({ _tag: 'ListFailure' as const }),

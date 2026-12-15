@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
-import { WikiRead, WikiReadLive } from '../application/WikiRead.js';
+import { WikiRead, WikiReadLive } from '../read.js';
 import { ClaimReader } from '../domain/ports/ClaimReader.js';
 import { EvidenceSource } from '../domain/ports/EvidenceSource.js';
 import { PageCatalog } from '../domain/ports/PageCatalog.js';

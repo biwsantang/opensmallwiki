@@ -32,7 +32,7 @@ const decodeJsonText = decodeEffect(fromJsonString(Unknown));
 const readJsonValue = parseJson<string>();
 const parsePropertyName = decodeResult(fromJsonString(Text));
 
-export const parseJsonText = Effect.fn('parseJsonText')(({ text }: { text: string }) => decodeJsonText(text));
+export const parseJsonText = ({ text }: { text: string }) => decodeJsonText(text);
 
 export const serializeJsonText = Effect.fn('serializeJsonText')(encodeEffect(fromJsonString(Unknown)));
 

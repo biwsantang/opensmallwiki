@@ -33,10 +33,8 @@ const parseActionInput = Effect.fn('parseActionInput')(<A>({ parse }: { parse: (
   }),
 );
 
-const requireRunnerPath = Effect.fn('requireActionRunnerPath')(
-  ({ name, value }: { name: 'GITHUB_WORKSPACE' | 'GITHUB_EVENT_PATH'; value: string | undefined }) =>
-    Effect.fromOption(runnerInput(value), () => ActionInputError.make({ message: `${name} is missing` })),
-);
+const requireRunnerPath = ({ name, value }: { name: 'GITHUB_WORKSPACE' | 'GITHUB_EVENT_PATH'; value: string | undefined }) =>
+  Effect.fromOption(runnerInput(value), () => ActionInputError.make({ message: `${name} is missing` }));
 
 const isInside = ({ paths, parent, path }: { paths: Path.Path; parent: string; path: string }) => {
   const relative = paths.relative(parent, path);

@@ -3,13 +3,20 @@ import * as Effect from 'effect/Effect';
 import { and, isString } from 'effect/Predicate';
 import { keys } from 'effect/Record';
 import * as Schema from 'effect/Schema';
-import { ClaimsError } from '../domain/model/ClaimsError.js';
+import { ClaimsError } from '../domain/errors.js';
 import { claimText, hasOnlyKeys } from '../../shared/validation.js';
 import type { EvidenceSource } from '../domain/ports/EvidenceSource.js';
-import { checkEvidence } from './CheckClaims.js';
-import type { ClaimDecision, StoredClaim } from '../domain/model/ClaimTypes.js';
+import { checkEvidence } from './EvidenceChecks.js';
+import type { StoredClaim } from '../domain/model/ClaimTypes.js';
 import type { Evidence } from '../domain/model/EvidenceTypes.js';
 import type { EvidenceObservationFailure } from '../domain/ports/EvidenceSource.js';
+import type { $Array, Unknown } from 'effect/Schema';
+
+interface ClaimDecision {
+  id?: string;
+  statement: string;
+  evidence: $Array<Unknown>['Type'];
+}
 
 const decisionInput = Schema.Struct({
   claims: Schema.Unknown.pipe(Schema.Array, Schema.optional),

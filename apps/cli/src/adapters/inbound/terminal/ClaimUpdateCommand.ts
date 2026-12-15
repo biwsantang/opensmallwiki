@@ -4,7 +4,6 @@ import { originalPlatformError } from '@opensmallwiki/shared-utils/platform-erro
 import { formatPropertyValue, readProperty } from '@opensmallwiki/shared-utils/property';
 import * as Effect from 'effect/Effect';
 import { CliCommandFailure } from './TerminalErrors.js';
-import { unwrapSaveFailure } from '../../outbound/checkout/SaveFailure.js';
 
 export const updateCommand = Effect.fn('updateClaimCommand')(
   function* (root: string, page: string, decisions: unknown) {
@@ -23,7 +22,12 @@ export const updateCommand = Effect.fn('updateClaimCommand')(
       });
     }
 
-    const cause = failure._tag === 'ClaimsError' || failure._tag === 'FrontmatterValidationError' ? failure : failure.cause;
-    return CliCommandFailure.make({ source: 'service', cause: originalPlatformError(unwrapSaveFailure(cause)) });
+    const cause =
+      failure._tag === 'ClaimsError' || failure._tag === 'FrontmatterValidationError'
+        ? failure
+        : failure._tag === 'ClaimCommitFailure'
+          ? failure.cause
+          : originalPlatformError(failure.cause);
+    return CliCommandFailure.make({ source: 'service', cause });
   }),
 );

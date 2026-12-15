@@ -1,2 +1,6 @@
 export { WikiRead, WikiReadLive } from './wiki/read.js';
-export { ClaimUpdates, ClaimVersionFailure, makeClaimUpdatesLive } from './wiki/application/ClaimUpdates.js';
+export {
+  ClaimUpdateService as ClaimUpdates,
+  ClaimVersionFailure,
+  makeClaimUpdateServiceLive as makeClaimUpdatesLive,
+} from './wiki/application/ClaimUpdateService.js';

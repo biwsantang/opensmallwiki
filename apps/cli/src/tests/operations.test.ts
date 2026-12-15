@@ -9,7 +9,7 @@ import * as PlatformError from 'effect/PlatformError';
 import { SchemaError } from 'effect/Schema';
 import { TestClock } from 'effect/testing';
 import { pathToFileURL } from 'node:url';
-import { wikiReadCommands } from '../adapters/inbound/terminal/WikiReadCommands.js';
+import { WikiRead } from '@opensmallwiki/core/wiki/read';
 import { EvidenceRepository } from '../adapters/outbound/checkout/CheckoutEvidence.js';
 import { isRecord } from '@opensmallwiki/core/validation';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
@@ -48,8 +48,8 @@ it.effect('keeps platform errors typed until the Claims reader boundary', () =>
       const target = { root: '/root', page: '/openwiki/a.md' };
 
       for (const read of [
-        Effect.asVoid(wikiReadCommands.show(target.root, target.page)),
-        Effect.asVoid(wikiReadCommands.check(target.root, target.page)),
+        Effect.asVoid(Effect.flatMap(WikiRead, (wiki) => wiki.showClaims(target))),
+        Effect.asVoid(Effect.flatMap(WikiRead, (wiki) => wiki.checkClaims(target))),
       ]) {
         const failure = yield* Effect.flip(read.pipe(Effect.provide(wikiReadLayer), Effect.provideService(FileSystem.FileSystem, fs)));
         assert.strictEqual(failure._tag, 'ClaimReadFailure');

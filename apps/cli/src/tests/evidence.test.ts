@@ -19,14 +19,15 @@ import { errorMessage } from '@opensmallwiki/shared-utils/platform-error';
 import { EvidenceSource } from '@opensmallwiki/core/wiki/ports/evidence-source';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
 import { fileInfo } from '../../../../tests/support/file-info.js';
-import { evidenceAdapter } from '../adapters/outbound/checkout/CheckoutEvidenceFiles.js';
+import { CheckoutEvidenceFilesLive, evidenceFormat as evidenceAdapter } from '../adapters/outbound/checkout/CheckoutEvidenceFiles.js';
+import { createHash } from 'node:crypto';
 import { WikiRead, WikiReadLive } from '@opensmallwiki/core/wiki/read';
 import { PageCatalog } from '@opensmallwiki/core/wiki/catalog';
 import { ClaimReader } from '@opensmallwiki/core/wiki/ports/claim-reader';
 import { checkoutClaimReader } from '../adapters/outbound/checkout/CheckoutClaimReader.js';
 import { checkoutPaths } from '../adapters/outbound/checkout/CheckoutSidecar.js';
 import { applyDecisionsEffect as applyDecisions } from '../../../../packages/core/src/wiki/application/ClaimDecisions.js';
-import { checkEvidence } from '../../../../packages/core/src/wiki/application/CheckClaims.js';
+import { checkEvidence } from '../../../../packages/core/src/wiki/application/EvidenceChecks.js';
 import { checkoutClaimCommitter } from '../adapters/outbound/checkout/CheckoutClaimCommitter.js';
 import { EvidenceExternalError, unwrapEvidenceFailure } from '../adapters/outbound/checkout/EvidenceErrors.js';
 import {
@@ -84,12 +85,40 @@ const testRepository = (overrides: Partial<EvidenceAdapter> = {}) =>
       parse: () => ({ path: 'file' }),
       parseLineVersion: () => false,
       error: (message) => evidenceAdapter.error(message),
-      resolve: () => Promise.resolve(null),
+      resolve: () => Effect.succeed(null),
       ...overrides,
     }),
   );
 
 const pageReadTestLayers = [nodeFileSystem, nodePath, layerDigest, testRepository()] as const;
+
+it.effect('reads evidence and ignore rules through the injected checkout filesystem', () => {
+  const root = '/virtual-checkout';
+  const source = '\uFEFFdata\n';
+  const reads: string[] = [];
+  const fs = FileSystem.makeNoop({
+    lstat: () => Effect.succeed(fileInfo('File')),
+    realPath: Effect.succeed,
+    readFile: (path) =>
+      Effect.sync(() => {
+        reads.push(path);
+        return Buffer.from(path.endsWith('.openwikiignore') ? 'ignored.txt\n' : source);
+      }),
+  });
+  const layer = Layer.effect(EvidenceSource, checkoutEvidenceSource).pipe(
+    Layer.provide(CheckoutEvidenceFilesLive),
+    Layer.provide(Layer.merge(Layer.succeed(FileSystem.FileSystem, fs), nodePath)),
+  );
+
+  return Effect.gen(function* () {
+    const evidence = yield* EvidenceSource;
+    const result = yield* evidence.observe({ root, resource: 'repo://file.txt' });
+    assert.strictEqual(result.version, `repo-file-v1:sha256:${createHash('sha256').update(source).digest('hex')}`);
+    const failure = yield* Effect.flip(evidence.observe({ root, resource: 'repo://ignored.txt' }));
+    assert.strictEqual(failure.detail, 'Evidence path is excluded by .openwikiignore: ignored.txt');
+    assert.deepStrictEqual(reads, [`${root}/.openwikiignore`, `${root}/file.txt`, `${root}/.openwikiignore`]);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect('applies sparse decisions without mutating the existing claims', () =>
   Effect.provide(
@@ -178,7 +207,7 @@ it.effect('applies sparse decisions without mutating the existing claims', () =>
       nodePath,
       layerWebCrypto,
       testRepository({
-        resolve: (_root, resource) => Promise.resolve({ resource, version: hash }),
+        resolve: (_root, resource) => Effect.succeed({ resource, version: hash }),
       }),
     ],
   ),
@@ -361,7 +390,7 @@ it.effect('update validates before writes and returns saved summary', () =>
 
       const evidence: Evidence = { resource: 'repo://file', version: hash };
 
-      const resolve = vi.fn<EvidenceAdapter['resolve']>().mockResolvedValue(evidence);
+      const resolve = vi.fn<EvidenceAdapter['resolve']>().mockReturnValue(Effect.succeed(evidence));
 
       const pageLayer = testRepository({ resolve });
       const updateLayer = Layer.merge(checkoutClaimCommitter, pageLayer);
@@ -535,14 +564,14 @@ it.effect('classifies unsupported, changed and unresolved evidence in order', ()
 
       const resolve = vi
         .fn<EvidenceAdapter['resolve']>()
-        .mockResolvedValueOnce({ resource: 'repo://current', version: hash })
-        .mockResolvedValueOnce(changed)
-        .mockRejectedValueOnce(new Error('missing'))
-        .mockRejectedValueOnce({ message: 'object failure' })
-        .mockRejectedValueOnce('primitive failure')
-        .mockRejectedValueOnce(null)
-        .mockRejectedValueOnce(hostFailure)
-        .mockResolvedValueOnce(changed);
+        .mockReturnValueOnce(Effect.succeed({ resource: 'repo://current', version: hash }))
+        .mockReturnValueOnce(Effect.succeed(changed))
+        .mockReturnValueOnce(Effect.fail(EvidenceExternalError.make({ cause: new Error('missing') })))
+        .mockReturnValueOnce(Effect.fail(EvidenceExternalError.make({ cause: { message: 'object failure' } })))
+        .mockReturnValueOnce(Effect.fail(EvidenceExternalError.make({ cause: 'primitive failure' })))
+        .mockReturnValueOnce(Effect.fail(EvidenceExternalError.make({ cause: null })))
+        .mockReturnValueOnce(Effect.fail(EvidenceExternalError.make({ cause: hostFailure })))
+        .mockReturnValueOnce(Effect.succeed(changed));
 
       const layer = testRepository({ resolve });
 
@@ -650,7 +679,7 @@ it.effect('retains external resolver failures without inspecting them', () =>
       const lookalike = { _tag: 'EvidenceExternalError', cause: accessor };
       assert.strictEqual(unwrapEvidenceFailure(lookalike), lookalike);
 
-      const resolve = vi.fn<EvidenceAdapter['resolve']>().mockResolvedValue(null);
+      const resolve = vi.fn<EvidenceAdapter['resolve']>().mockReturnValue(Effect.succeed(null));
 
       const layer = testRepository({ resolve });
 
@@ -662,7 +691,7 @@ it.effect('retains external resolver failures without inspecting them', () =>
       const captureFailure = resolving.pipe(Effect.provide(layer), Effect.flip);
 
       for (const cause of [undefined, null, false, 0, '', accessor, revoked.proxy]) {
-        resolve.mockRejectedValueOnce(cause);
+        resolve.mockReturnValueOnce(Effect.fail(EvidenceExternalError.make({ cause })));
         const result = yield* captureFailure;
 
         const failure = Match.value(result).pipe(
@@ -687,7 +716,7 @@ it.effect('rejects unsafe paths and symlinks before invoking resolver', () =>
       yield* fs.writeFileString(file, 'data');
       yield* fs.symlink(file, join(root, 'link'));
 
-      const resolve = vi.fn<EvidenceAdapter['resolve']>().mockResolvedValue(null);
+      const resolve = vi.fn<EvidenceAdapter['resolve']>().mockReturnValue(Effect.succeed(null));
 
       const layer = testRepository({
         parse: (resource) => evidenceAdapter.parse(resource),

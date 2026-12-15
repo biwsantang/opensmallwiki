@@ -2,7 +2,7 @@ import { initNonEmpty, lastNonEmpty, some } from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import { isString } from 'effect/Predicate';
 import { endsWith, includes, slice, split, startsWith } from 'effect/String';
-import { ClaimsError } from './ClaimsError.js';
+import { ClaimsError } from '../errors.js';
 import { claimText, isStructuralPage } from '../../../shared/validation.js';
 import type { NonEmptyArray } from 'effect/Array';
 

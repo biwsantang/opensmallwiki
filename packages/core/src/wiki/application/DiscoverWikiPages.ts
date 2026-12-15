@@ -20,7 +20,7 @@ export const discoverWikiPages = Effect.fn('discoverWikiPages')(function* ({
   const sidecars: string[] = [];
   const issues: WikiIssue[] = [];
 
-  const walk = Effect.fn('walkWiki')(function* (
+  const walk = Effect.fnUntraced(function* (
     parent: readonly string[],
     destination: string[],
     sidecarsOnly: boolean,

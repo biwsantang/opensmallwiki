@@ -2,13 +2,17 @@ import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { map } from 'effect/Array';
 import * as Effect from 'effect/Effect';
+import { Digest } from 'effect/crypto/Digest';
 import { pipe } from 'effect/Function';
 import * as Schema from 'effect/Schema';
 import * as EffectString from 'effect/String';
 import { parse } from 'yaml';
 import { FrontmatterValidationError } from '@opensmallwiki/core/claims/error';
-import { projectMetadata } from '../adapters/outbound/checkout/YamlPageMetadata.js';
-import type { ResourceAdapter } from '@opensmallwiki/core/wiki/page-metadata';
+import { projectMetadata as project } from '../adapters/outbound/checkout/YamlPageMetadata.js';
+import type { MetadataProjection, ResourceAdapter } from '@opensmallwiki/core/wiki/page-metadata';
+
+const projectMetadata = (input: MetadataProjection, resources: ResourceAdapter) =>
+  Effect.flatMap(Digest, (digest) => project(input, resources, digest));
 
 const resources: ResourceAdapter = {
   parse: (resource) => ({

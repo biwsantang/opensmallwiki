@@ -3,9 +3,13 @@ import * as Effect from 'effect/Effect';
 import { isString } from 'effect/Predicate';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
-import { SidecarValidationError } from './ClaimsError.js';
 import { claimText, hasOnlyKeys } from '../../../shared/validation.js';
 import type { Sidecar } from './ClaimTypes.js';
+
+export class SidecarValidationError extends Schema.TaggedError<SidecarValidationError, { readonly brand: unique symbol }>()(
+  'SidecarValidationError',
+  { message: Schema.String },
+) {}
 
 const hasSidecarKeys = hasOnlyKeys({ allowed: ['schemaVersion', 'pageVersion', 'claims', 'verification'] });
 const hasVerificationKeys = hasOnlyKeys({ allowed: ['by', 'at'] });

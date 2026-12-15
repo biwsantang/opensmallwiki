@@ -15,7 +15,7 @@ export type { Evidence } from '@opensmallwiki/core/wiki/checkout-format';
 export interface EvidenceAdapter<Range = unknown> {
   parse(resource: string): { path: string; range?: Range };
   parseLineVersion(version: string): boolean;
-  resolve(root: string, resource: string, previousVersion?: string): Promise<Evidence | null>;
+  resolve(root: string, resource: string, previousVersion?: string): Effect.Effect<Evidence | null, EvidenceExternalError>;
   error(message: string): Error;
 }
 
@@ -45,13 +45,8 @@ const resolveEvidence = Effect.fn('resolveEvidence')(function* (
 
   yield* safePath({ root, parts: split(parsed.path, '/') });
 
-  const resolving = Effect.tryPromise({
-    try: () => adapter.resolve(root, resource, previousVersion),
-    catch: (cause) => EvidenceExternalError.make({ cause }),
-  });
-
   return yield* Effect.filterOrFail(
-    resolving,
+    adapter.resolve(root, resource, previousVersion),
     (evidence): evidence is Evidence => isTruthy(evidence),
     () => adapter.error('Evidence file or line range cannot be resolved'),
   );

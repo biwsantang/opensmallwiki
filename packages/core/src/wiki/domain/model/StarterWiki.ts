@@ -2,7 +2,7 @@ import { match as matchBoolean } from 'effect/Boolean';
 import * as Option from 'effect/Option';
 import * as Result from 'effect/Result';
 import { endsWith, includes, indexOf, slice } from 'effect/String';
-import { InitError } from './WikiError.js';
+import { InitError } from '../errors.js';
 
 const currentMarkers = {
   start: '<!-- OPENWIKI:START -->',

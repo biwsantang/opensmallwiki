@@ -1,1 +1,1 @@
-export { WikiRead, WikiReadLive } from './application/WikiRead.js';
+export { WikiReadService as WikiRead, WikiReadServiceLive as WikiReadLive } from './application/WikiReadService.js';
