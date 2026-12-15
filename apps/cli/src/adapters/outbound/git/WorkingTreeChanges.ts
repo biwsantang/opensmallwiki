@@ -75,7 +75,7 @@ const runGit = Effect.fn('runWikiGit')(
         stderr: collectGitOutput({ output: child.stderr, stream: 'stderr' }),
         status: child.exitStatus,
       },
-      { concurrency: 'unbounded' },
+      { concurrency: 3 },
     );
 
     yield* Effect.succeed(status).pipe(

@@ -120,17 +120,21 @@ test('Oxlint runs Effect and type-aware rules', async (t) => {
   t.diagnostic(
     `Named Effect imports ${namedTryCatchReported ? 'are' : 'are not'} covered by the try/catch rule`,
   );
-  for (const options of ['', ', { concurrency: 2 }']) {
+  for (const [options, expected] of [
+    [', { concurrency: "unbounded" }', true],
+    [', { concurrency: 2 }', false],
+    ['', false],
+  ]) {
     await writeFile(
       file,
-      `import * as Effect from "effect/Effect"\nexport const program = Effect.all([1, 2].map((n) => Effect.succeed(n))${options})\n`,
+      `import * as Effect from "effect/Effect"\nexport const program = Effect.all({ first: Effect.succeed(1), second: Effect.succeed(2) }${options})\n`,
     );
     const result = lint();
     assert.equal(
       result.diagnostics.some(
         ({ code }) => code === 'linteffect(no-unbounded-effect-all)',
       ),
-      options === '',
+      expected,
       result.stdout,
     );
   }
