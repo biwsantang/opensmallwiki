@@ -6,7 +6,10 @@ on:
       - .github/workflows/publish.yml
       - package.json
       - package-lock.json
+      - packages/npm-cli/**
       - tests/packaging/installed.test.js
+      - tools/pack-cli.mjs
+      - turbo.json
   workflow_dispatch:
   push:
     tags: ['v*']
@@ -36,7 +39,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           stable='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
-          version="$(jq -er '.version' package.json)"
+          version="$(jq -er '.version' packages/npm-cli/package.json)"
           if [[ ! "$version" =~ ^${stable}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
             echo "Package version must be a release or prerelease without build metadata." >&2
             exit 1
@@ -61,8 +64,14 @@ jobs:
           package-manager-cache: false
       - run: npm install --global --ignore-scripts --no-audit --no-fund npm@11.20.0
       - run: npm ci --ignore-scripts
-      - run: npm run verify
-      - name: Check distribution and retain the tested archive
+      - name: Verify and retain the tested archive
+        shell: bash
+        env:
+          OPENSMALLWIKI_PACK_OUTPUT: ${{ runner.temp }}/opensmallwiki-release
+        run: |
+          mkdir "$OPENSMALLWIKI_PACK_OUTPUT"
+          npm run verify
+      - name: Check distribution and archive
         id: archive
         shell: bash
         env:
@@ -71,8 +80,6 @@ jobs:
         run: |
           git diff --exit-code -- dist/
           test -z "$(git ls-files --others --exclude-standard -- dist/)"
-          mkdir "$OPENSMALLWIKI_PACK_OUTPUT"
-          node --test tests/packaging/installed.test.js
 
           archive="$OPENSMALLWIKI_PACK_OUTPUT/opensmallwiki-$VERSION.tgz"
           tar -xOzf "$archive" package/package.json | jq -e --arg version "$VERSION" '

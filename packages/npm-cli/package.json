@@ -1,0 +1,39 @@
+{
+  "name": "opensmallwiki",
+  "version": "0.1.0",
+  "description": "Model-free per-page Wiki Claims CLI and read-only checker",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/biwsantang/opensmallwiki.git",
+    "directory": "packages/npm-cli"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "files": [
+    "apps/action/src/",
+    "!apps/action/src/tests/",
+    "apps/cli/src/",
+    "!apps/cli/src/tests/",
+    "packages/core/src/",
+    "!packages/core/src/**/tests/",
+    "packages/shared-utils/src/",
+    "!packages/shared-utils/src/tests/",
+    "dist/",
+    "docs/",
+    "action.yml",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "bin": {
+    "opensmallwiki": "./dist/cli.js"
+  },
+  "scripts": {
+    "prepublishOnly": "node -e \"console.error('Publish the tarball verified by publish.yml, not this workspace directory.'); process.exit(1)\""
+  }
+}

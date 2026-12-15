@@ -8,7 +8,10 @@
     "//#test:unit": { "cache": false },
     "//#test:distribution": {
       "dependsOn": ["//#build:dist"],
-      "passThroughEnv": ["OPENCODE_TEST_EFFECT_PATCH"],
+      "passThroughEnv": [
+        "OPENCODE_TEST_EFFECT_PATCH",
+        "OPENSMALLWIKI_PACK_OUTPUT"
+      ],
       "cache": false
     }
   }

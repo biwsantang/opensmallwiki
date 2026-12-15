@@ -1,6 +1,7 @@
 {
   "name": "@opensmallwiki/cli",
   "private": true,
+  "version": "0.0.0",
   "type": "module",
   "dependencies": {
     "@effect/platform-node": "4.2.1",
