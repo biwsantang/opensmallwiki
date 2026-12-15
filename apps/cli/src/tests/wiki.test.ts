@@ -18,7 +18,7 @@ import { ClaimReader, ClaimReadFailure } from '@opensmallwiki/core/wiki/ports/cl
 import { EvidenceSource } from '@opensmallwiki/core/wiki/ports/evidence-source';
 import { scopedTestDirectory } from '../../../../tests/support/effect-test-directory.js';
 import { fileInfo } from '../../../../tests/support/file-info.js';
-import { cliPlatform, cliReadLayer } from '../infrastructure/CliLayer.js';
+import { cliPlatform, cliReadLayer } from '../infrastructure/cli.layer.js';
 import { checkoutPageCatalog } from '../adapters/outbound/checkout/CheckoutPageCatalog.js';
 
 const testReadLayer = WikiReadLive.pipe(Layer.provide(checkoutPageCatalog));

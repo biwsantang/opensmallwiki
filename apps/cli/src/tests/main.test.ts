@@ -8,8 +8,8 @@ import { main } from '../infrastructure/main.js';
 
 const acquired = vi.hoisted(() => ({ read: 0, write: 0, init: 0, git: 0 }));
 
-vi.mock('../infrastructure/CliLayer.js', async (load) => {
-  const real = await load<typeof import('../infrastructure/CliLayer.js')>();
+vi.mock('../infrastructure/cli.layer.js', async (load) => {
+  const real = await load<typeof import('../infrastructure/cli.layer.js')>();
   return {
     ...real,
     cliReadLayer: Layer.effect(
